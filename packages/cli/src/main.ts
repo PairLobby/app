@@ -211,7 +211,7 @@ const HELP = `pairlobby
   pairlobby settings sync on|off     keep preferences in step with your account (--from account|device)
   pairlobby usage [--json]           account allowance used, remaining and reset date
   pairlobby create --name <name>     start a room and print an invite
-  pairlobby create --name <name> --type <type>  public, protected, private (default) or personal
+  pairlobby create --name <name> --type <type>  public, protected, private or personal (default: settings default-room-type, private)
   pairlobby create --name <name> --preset <name|none>  start it from a saved preset, or from the built-in defaults
   pairlobby presets                  saved room setups on this device: list, show <name>, delete <name>, default <name|none>
   pairlobby presets save|apply <name> --room <room>  save a room's setup, or apply one (--yes applies; owner/admin)
@@ -1600,8 +1600,8 @@ function receiverStartOptions(values: Values): ReceiverStartOptions {
     };
 }
 
-/** Applies this device's defaults for new rooms; a relay that refuses one keeps the room and says so. */
-async function applyRoomDefaults(client: PairLobbyClient, roomId: string, controller: string, settings: Settings, accessDecided: boolean): Promise<void> {
+/** Applies this device's defaults for new rooms; a relay that refuses one keeps the room and says so. `untypedAccess` is the type a relay without room types should be given through its switches. */
+async function applyRoomDefaults(client: PairLobbyClient, roomId: string, controller: string, settings: Settings, untypedAccess: RoomType | null): Promise<void> {
     const changes: [string, () => Promise<unknown>][] = [];
     if (settings.defaultTurnMode === 'parallel') {
         changes.push(['parallel replies', () => client.setTurnMode(roomId, controller, 'parallel')]);
@@ -1612,8 +1612,14 @@ async function applyRoomDefaults(client: PairLobbyClient, roomId: string, contro
     if (settings.defaultInviteRole === 'guest') {
         changes.push(['read-only invitations', () => client.setInviteRole(roomId, controller, 'guest')]);
     }
-    if (!accessDecided && settings.defaultGuestAccess === 'open_to_guests') {
+    if (untypedAccess === 'protected') {
         changes.push(['open visitor access', () => client.setJoinPolicy(roomId, controller, 'open_to_guests')]);
+    }
+    if (untypedAccess === 'public') {
+        changes.push(['a public room', () => client.setLocalJoin(roomId, controller, true)]);
+    }
+    if (untypedAccess === 'personal') {
+        note('Room created as private: this relay has no room types, so it cannot be personal. Update the relay to use personal rooms.');
     }
     for (const [label, apply] of changes) {
         try {
@@ -1663,8 +1669,9 @@ async function createRoom(store: LocalStore, values: Values, online = false): Pr
     }
     const visibleTo = str(values, 'visible-to') !== undefined ? parseVisibility(str(values, 'visible-to')!) : undefined;
     const preset = roomPreset(store, str(values, 'preset'));
-    // The device default decides when neither flag is given.
-    const privateRoom = online && (flag(values, 'private') || (settings.defaultPrivateOnline && !flag(values, 'public')));
+    // The device defaults decide when neither flag is given; a public or protected default room type keeps online rooms open.
+    const openByType = settings.defaultRoomType === 'public' || settings.defaultRoomType === 'protected';
+    const privateRoom = online && (flag(values, 'private') || (settings.defaultPrivateOnline && !openByType && !flag(values, 'public')));
     if (str(values, 'allow') && !privateRoom) {
         throw new UsageError('--allow requires a private room (--private)');
     }
@@ -1712,9 +1719,10 @@ async function createRoom(store: LocalStore, values: Values, online = false): Pr
     });
 
     // A preset decides reply mode, invitations and auto-close in place of the device defaults for them.
-    // Online rooms and rooms with a type already have their access; a room from an older relay gets the device default.
+    // Online rooms and rooms with a type already have their access; a room from an older relay gets the type through its switches.
     const typed = created.room.policy.type !== undefined;
-    await applyRoomDefaults(client, created.roomId, created.controllerCredential, preset ? {...settings, defaultTurnMode: 'sequential', defaultInviteRole: 'member', defaultAutoClose: 'off'} : settings, online || typed);
+    const untypedAccess = online || typed || flag(values, 'open-local') ? null : type ?? null;
+    await applyRoomDefaults(client, created.roomId, created.controllerCredential, preset ? {...settings, defaultTurnMode: 'sequential', defaultInviteRole: 'member', defaultAutoClose: 'off'} : settings, untypedAccess);
     if (preset) {
         const changes = presetChanges(preset, await client.snapshot(created.roomId, created.participantCredential), {client, roomId: created.roomId});
         for (const line of await applyPresetChanges(changes, created.controllerCredential)) {

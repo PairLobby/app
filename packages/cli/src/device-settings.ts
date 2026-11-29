@@ -2,6 +2,7 @@
 //! `pairlobby settings <name> <value>` and the interactive `pairlobby settings` menu.
 
 import type {LocalStore, Profile, Settings} from '@pairlobby/client';
+import {ROOM_TYPES, ROOM_TYPE_SUMMARY} from '@pairlobby/protocol';
 
 import {UsageError} from './context.js';
 import type {PanelChoice, RoomPanelPage, RoomPanelRow} from './room-panel.js';
@@ -29,6 +30,7 @@ export type SettingDefinition = {
 const ON_OFF: PanelChoice[] = [{label: 'On', value: 'true'}, {label: 'Off', value: 'false'}];
 
 export const SETTING_KEYS: Record<string, SettingDefinition> = {
+    'default-room-type': {field: 'defaultRoomType', kind: 'choice', label: 'Room type', section: 'New rooms', help: 'who can find and join rooms you create when --type is absent: public, protected, private or personal (online rooms: public and protected ignore default-private-online)', choices: ROOM_TYPES.map((type) => ({label: `${type[0]!.toUpperCase()}${type.slice(1)}: ${ROOM_TYPE_SUMMARY[type]}`, value: type}))},
     'default-reply-mode': {field: 'defaultTurnMode', kind: 'choice', label: 'Reply mode', section: 'New rooms', help: 'how agents answer in rooms you create: sequential or parallel', choices: [{label: 'Sequential — one agent answers at a time', value: 'sequential'}, {label: 'Parallel — different agents can work together', value: 'parallel'}]},
     'default-invites': {field: 'defaultInviteRole', kind: 'choice', label: 'Invitations', section: 'New rooms', help: 'what a plain /invite admits in rooms you create: member or visitor', choices: [{label: 'Members — invitees can send messages', value: 'member'}, {label: 'Read-only visitors — invitees can only read', value: 'guest'}]},
     'default-guest-access': {field: 'defaultGuestAccess', kind: 'choice', label: 'Visitor access (local rooms)', section: 'New rooms', help: 'whether anyone with a local room id may read it: invite-only or open', choices: [{label: 'Invite only — require an invitation', value: 'invite_only'}, {label: 'Anyone with the room ID may read as a visitor', value: 'open_to_guests'}]},
@@ -141,7 +143,7 @@ export function describeSettingValue(definition: SettingDefinition, value: Setti
         return formatDuration(value as number);
     }
     if (definition.kind === 'choice') {
-        return definition.choices!.find((choice) => choice.value === value)?.label.split(' — ')[0] ?? String(value);
+        return definition.choices!.find((choice) => choice.value === value)?.label.split(/ \u2014 |: /)[0] ?? String(value);
     }
     if (definition.kind === 'boolean') {
         return value ? 'On' : 'Off';

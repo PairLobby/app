@@ -17,11 +17,11 @@ import {SETTINGS_PATH, disableSync, enableSync, offerSettingsSync, pendingSettin
 
 const TOKEN = 'settings-sync-token';
 
-type FakeSettingsService = {origin: string; settings: AccountSettingsMap; clock: () => number; available: boolean; calls: string[]; close: () => Promise<void>};
+type FakeSettingsService = {origin: string; settings: AccountSettingsMap; clock: () => number; available: boolean; unknownFields: string[]; calls: string[]; close: () => Promise<void>};
 
 /** Newest wins, a tie to the later write, and times from the future pulled back to now: the rule the worker applies. */
 async function startService(): Promise<FakeSettingsService> {
-    const state: FakeSettingsService = {origin: '', settings: {}, clock: () => Date.now(), available: true, calls: [], close: async () => {}};
+    const state: FakeSettingsService = {origin: '', settings: {}, clock: () => Date.now(), available: true, unknownFields: [], calls: [], close: async () => {}};
     const server: Server = createServer(async (request, response) => {
         const chunks: Buffer[] = [];
         for await (const chunk of request) {
@@ -40,7 +40,12 @@ async function startService(): Promise<FakeSettingsService> {
         }
         if (request.method === 'PUT') {
             try {
-                for (const change of parseAccountSettingChanges(JSON.parse(Buffer.concat(chunks).toString('utf8')))) {
+                const changes = parseAccountSettingChanges(JSON.parse(Buffer.concat(chunks).toString('utf8')));
+                const unknown = changes.find((change) => state.unknownFields.includes(change.field));
+                if (unknown) {
+                    return send(400, {error: {message: `${unknown.field} is not a synced setting`}});
+                }
+                for (const change of changes) {
                     const updatedAt = Math.min(change.updatedAt, state.clock());
                     const existing = state.settings[change.field];
                     if (!existing || updatedAt >= existing.updatedAt) {
@@ -95,7 +100,7 @@ test('test_a_second_device_takes_the_account_settings_or_sends_its_own', async (
     laptop.setSettings({defaultTurnMode: 'parallel', showIds: true});
     laptop.setProfile({displayName: 'alex'});
     await enableSync(laptop, 'device');
-    expect(Object.keys(service.settings)).toHaveLength(14);
+    expect(Object.keys(service.settings)).toHaveLength(15);
     expect(service.settings.defaultTurnMode?.value).toBe('parallel');
     expect(service.settings.displayName?.value).toBe('alex');
 
@@ -113,6 +118,23 @@ test('test_a_second_device_takes_the_account_settings_or_sends_its_own', async (
     await enableSync(tablet, 'device');
     expect(service.settings.deleteEmptyRooms?.value).toBe(false);
     expect(service.settings.defaultTurnMode?.value).toBe('sequential');
+});
+
+test('test_an_older_service_gets_every_setting_it_knows_and_the_new_one_waits', async () => {
+    service.unknownFields = ['defaultRoomType'];
+    const laptop = device('laptop');
+    laptop.setSettings({defaultRoomType: 'public', showIds: true});
+    const outcome = await enableSync(laptop, 'device');
+    expect(outcome.sent).not.toContain('defaultRoomType');
+    expect(outcome.sent).toContain('showIds');
+    expect(Object.keys(service.settings)).toHaveLength(14);
+    expect(service.settings.showIds?.value).toBe(true);
+    expect(pendingSettings(laptop)).toEqual(['defaultRoomType']);
+
+    service.unknownFields = [];
+    await syncSettings(laptop);
+    expect(service.settings.defaultRoomType?.value).toBe('public');
+    expect(pendingSettings(laptop)).toEqual([]);
 });
 
 function parseDocument(value: unknown) {

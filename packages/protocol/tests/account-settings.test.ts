@@ -36,6 +36,12 @@ test('test_a_document_keeps_only_settings_this_version_can_read', () => {
     expect(() => parseAccountSettingsDocument({settings: {}})).toThrow(AccountSettingsError);
 });
 
+test('test_the_default_room_type_takes_only_room_types', () => {
+    expect(parseAccountSettingChanges({changes: [{field: 'defaultRoomType', value: 'public', updatedAt: 1}]})).toEqual([{field: 'defaultRoomType', value: 'public', updatedAt: 1}]);
+    expect(() => parseAccountSettingChanges({changes: [{field: 'defaultRoomType', value: 'secret', updatedAt: 1}]})).toThrow(AccountSettingsError);
+    expect(ACCOUNT_SETTING_DEFINITIONS.find((definition) => definition.field === 'defaultRoomType')?.choices?.map((choice) => choice.value)).toEqual(['public', 'protected', 'private', 'personal']);
+});
+
 test('test_every_synced_setting_has_one_definition', () => {
     expect(ACCOUNT_SETTING_DEFINITIONS.map((definition) => definition.field).sort()).toEqual([...ACCOUNT_SETTING_FIELDS].sort());
     expect(new Set(ACCOUNT_SETTING_DEFINITIONS.map((definition) => definition.key)).size).toBe(ACCOUNT_SETTING_DEFINITIONS.length);

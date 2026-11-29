@@ -18,7 +18,7 @@ export type RoomCommandOptions = {words: string[]; session?: string | undefined;
 
 export type CreateTypeOptions = {type?: string | undefined; openLocal: boolean; online: boolean; settings: Settings};
 
-/** The type a new room asks for: the flag, else what `--open-local` and the device default amount to. Online rooms keep their own privacy. */
+/** The type a new room asks for: the flag, else `--open-local`, else the device's default room type. Online rooms keep their own privacy. */
 export function createType({type, openLocal, online, settings}: CreateTypeOptions): RoomType | undefined {
     if (online) {
         if (type !== undefined) {
@@ -36,7 +36,7 @@ export function createType({type, openLocal, online, settings}: CreateTypeOption
     if (openLocal) {
         return 'public';
     }
-    return settings.defaultGuestAccess === 'open_to_guests' ? 'protected' : 'private';
+    return settings.defaultRoomType;
 }
 
 export function parseRoomType(value: string): RoomType {
