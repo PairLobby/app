@@ -38,6 +38,12 @@ async function call({target: {endpoint, token}, timeoutMs, changes}: SyncRequest
         throw new SettingsSyncUnavailable(`${endpoint.name} does not keep settings for accounts yet`);
     }
     const data = (await response.json().catch(() => ({}))) as {error?: {message?: string}};
+    // An older service refuses the whole batch over a setting it does not know yet; send the rest, and that one stays pending.
+    const unknown = response.status === 400 ? /^(\w+) is not a synced setting$/.exec(data.error?.message ?? '')?.[1] : undefined;
+    if (changes && unknown && changes.some((change) => change.field === unknown)) {
+        const rest = changes.filter((change) => change.field !== unknown);
+        return call({target: {endpoint, token}, timeoutMs, ...(rest.length > 0 ? {changes: rest} : {})});
+    }
     if (!response.ok) {
         throw new UsageError(data.error?.message ?? `${endpoint.name} could not sync settings (${response.status})`);
     }
@@ -54,6 +60,12 @@ export function pendingSettings(store: LocalStore, origin = activeEndpoint(store
     const state = store.settingsSync();
     const held = state.accounts[origin]?.held ?? {};
     return ACCOUNT_SETTING_FIELDS.filter((field) => state.changedAt[field] !== undefined && state.changedAt[field] !== held[field]);
+}
+
+/** The sent settings the account now holds; one an older service refused is still pending. */
+function confirmed(store: LocalStore, sent: AccountSettingField[]): AccountSettingField[] {
+    const pending = pendingSettings(store);
+    return sent.filter((field) => !pending.includes(field));
 }
 
 export function syncStatus(store: LocalStore): SyncStatus {
@@ -114,7 +126,7 @@ export async function syncSettings(store: LocalStore, timeoutMs = LAUNCH_SYNC_TI
         reconcile(store, found.endpoint.origin, await call({target: found, timeoutMs, changes: send}));
     }
     const after = store.accountSettingValues();
-    return {applied: ACCOUNT_SETTING_FIELDS.filter((field) => before[field] !== after[field]), sent: send.map((change) => change.field)};
+    return {applied: ACCOUNT_SETTING_FIELDS.filter((field) => before[field] !== after[field]), sent: confirmed(store, send.map((change) => change.field))};
 }
 
 /** Sends what changed on this device right away; the account's answer may also bring newer values for other settings. */
@@ -132,7 +144,7 @@ export async function pushSettings(store: LocalStore, timeoutMs = CHANGE_SYNC_TI
     const changes = pending.map((field) => ({field, value: local[field], updatedAt: changedAt[field]!}));
     reconcile(store, found.endpoint.origin, await call({target: found, timeoutMs, changes}));
     const after = store.accountSettingValues();
-    return {applied: ACCOUNT_SETTING_FIELDS.filter((field) => local[field] !== after[field]), sent: pending};
+    return {applied: ACCOUNT_SETTING_FIELDS.filter((field) => local[field] !== after[field]), sent: confirmed(store, pending)};
 }
 
 /** The note printed after a local change; a failed send is kept and retried at the next sync. */
@@ -204,7 +216,7 @@ export async function enableSync(store: LocalStore, source: SyncSource, document
         reconcile(store, origin, await call({target: found, timeoutMs: CHANGE_SYNC_TIMEOUT_MS, changes: send}));
     }
     const after = store.accountSettingValues();
-    return {applied: ACCOUNT_SETTING_FIELDS.filter((field) => before[field] !== after[field]), sent: send.map((change) => change.field)};
+    return {applied: ACCOUNT_SETTING_FIELDS.filter((field) => before[field] !== after[field]), sent: confirmed(store, send.map((change) => change.field))};
 }
 
 /** Stops syncing with the active endpoint's account; this device keeps its current values. */

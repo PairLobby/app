@@ -9,7 +9,7 @@ import {homedir, platform} from 'node:os';
 import {join} from 'node:path';
 
 import {ACCOUNT_SETTING_FIELDS, linkedAccountSettings} from '@pairlobby/protocol';
-import type {AccountSettingField, AccountSettingValues, AutoClosePolicy, PermissionSet} from '@pairlobby/protocol';
+import type {AccountSettingField, AccountSettingValues, AutoClosePolicy, PermissionSet, RoomType} from '@pairlobby/protocol';
 
 type RoomResolution = {room: RoomEntry} | {ambiguous: RoomEntry[]} | {missing: true};
 
@@ -120,6 +120,8 @@ export interface Settings {
     managedTaskIdleMs: number;
     /** Stop a managed request at this absolute elapsed time even when active. */
     managedTaskTimeoutMs: number;
+    /** The type of rooms this device creates when `--type` is absent. */
+    defaultRoomType: RoomType;
     /** Reply mode for rooms this device creates. */
     defaultTurnMode: 'sequential' | 'parallel';
     /** What a plain `/invite` admits in rooms this device creates. */
@@ -161,6 +163,7 @@ export const DEFAULT_SETTINGS: Settings = {
     autoUpdate: false,
     managedTaskIdleMs: 10 * 60_000,
     managedTaskTimeoutMs: 60 * 60_000,
+    defaultRoomType: 'private',
     defaultTurnMode: 'sequential',
     defaultInviteRole: 'member',
     defaultGuestAccess: 'invite_only',
@@ -236,16 +239,23 @@ export class LocalStore {
 
     settings(): Settings {
         const saved = readJson<Partial<Settings>>(this.settingsFile, {});
-        return {...DEFAULT_SETTINGS, ...saved, allowManualReceive: saved.allowManualReceive === true};
+        // A device that never chose a room type keeps the one its visitor access gave it.
+        const defaultRoomType = saved.defaultRoomType ?? (saved.defaultGuestAccess === 'open_to_guests' ? 'protected' : 'private');
+        return {...DEFAULT_SETTINGS, ...saved, defaultRoomType, allowManualReceive: saved.allowManualReceive === true};
     }
 
     /** `changedAt` is for settings that came from the account, which keep the account's time; local edits are stamped now. */
     setSettings(update: Partial<Settings>, changedAt?: number): Settings {
         const before = this.accountSettingValues();
-        const merged = {...this.settings(), ...update};
+        const saved = readJson<Partial<Settings>>(this.settingsFile, {});
+        const merged: Partial<Settings> = {...this.settings(), ...update};
+        // Until a room type is chosen it keeps following visitor access.
+        if (saved.defaultRoomType === undefined && update.defaultRoomType === undefined) {
+            delete merged.defaultRoomType;
+        }
         writeJsonPrivate(this.settingsFile, merged);
         this.stampSettingChanges(before, changedAt);
-        return merged;
+        return this.settings();
     }
 
     /** Preferences go back to the defaults; saved login endpoints and the active one are kept, like the profile. */

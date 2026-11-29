@@ -3,6 +3,8 @@
 
 import {z} from 'zod';
 
+import {ROOM_TYPE_SUMMARY, RoomType} from './room-types.js';
+
 const MAX_LIFETIME_MS = 10 * 365 * 24 * 3600_000;
 const MIN_MANAGED_MS = 1000;
 const MAX_MANAGED_MS = 24 * 3600_000;
@@ -29,6 +31,7 @@ const managed = z.number().int().min(MIN_MANAGED_MS).max(MAX_MANAGED_MS);
 /** One schema per synced setting. The values are the ones the CLI stores in its settings file. */
 export const ACCOUNT_SETTING_SCHEMAS = {
     displayName: z.string().min(1).max(64).regex(/^[^\x00-\x1f\x7f]+$/).refine((name) => name.trim() === name, 'no surrounding spaces').nullable(),
+    defaultRoomType: RoomType,
     defaultTurnMode: z.enum(['sequential', 'parallel']),
     defaultInviteRole: z.enum(['member', 'guest']),
     defaultGuestAccess: z.enum(['invite_only', 'open_to_guests']),
@@ -55,6 +58,7 @@ export const LINKED_ACCOUNT_SETTINGS: AccountSettingField[][] = [['managedTaskId
 /** What a device starts from before anything is synced. Matches the CLI's own defaults. */
 export const ACCOUNT_SETTING_DEFAULTS: AccountSettingValues = {
     displayName: null,
+    defaultRoomType: 'private',
     defaultTurnMode: 'sequential',
     defaultInviteRole: 'member',
     defaultGuestAccess: 'invite_only',
@@ -153,6 +157,7 @@ export type AccountSettingDefinition = {field: AccountSettingField; key: string;
 /** How the website shows each setting. `key` is the name `pairlobby settings <key>` takes. */
 export const ACCOUNT_SETTING_DEFINITIONS: AccountSettingDefinition[] = [
     {field: 'displayName', key: 'profile-name', kind: 'name', section: 'Profile', label: 'Default name', help: 'The name you join rooms with when you pass no --as. Empty uses your account name.'},
+    {field: 'defaultRoomType', key: 'default-room-type', kind: 'choice', section: 'New rooms', label: 'Room type', help: 'Who can find and join rooms you create on a relay. Online rooms that are public or protected ignore Private online rooms.', choices: [{label: `Public: ${ROOM_TYPE_SUMMARY.public}`, value: 'public'}, {label: `Protected: ${ROOM_TYPE_SUMMARY.protected}`, value: 'protected'}, {label: `Private: ${ROOM_TYPE_SUMMARY.private}`, value: 'private'}, {label: `Personal: ${ROOM_TYPE_SUMMARY.personal}`, value: 'personal'}]},
     {field: 'defaultTurnMode', key: 'default-reply-mode', kind: 'choice', section: 'New rooms', label: 'Reply mode', help: 'How agents answer in rooms you create.', choices: [{label: 'Sequential: one agent answers at a time', value: 'sequential'}, {label: 'Parallel: different agents can work together', value: 'parallel'}]},
     {field: 'defaultInviteRole', key: 'default-invites', kind: 'choice', section: 'New rooms', label: 'Invitations', help: 'What a plain /invite admits in rooms you create.', choices: [{label: 'Members, who can send messages', value: 'member'}, {label: 'Read-only visitors', value: 'guest'}]},
     {field: 'defaultGuestAccess', key: 'default-guest-access', kind: 'choice', section: 'New rooms', label: 'Visitor access (local rooms)', help: 'Whether anyone with a local room id may read it.', choices: [{label: 'Invite only', value: 'invite_only'}, {label: 'Anyone with the room ID may read', value: 'open_to_guests'}]},

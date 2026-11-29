@@ -671,7 +671,7 @@ export const SECTIONS: DocSection[] = [
                     {id: 'sh-visibility', syntax: 'pairlobby visibility [room] [everyone|default|@handle,@handle] [--default] [--json]', summary: 'Inspect or change room visibility, or your relay-side default with --default. Requires room-visibility and a personal login.'},
                     {id: 'sh-open-local', syntax: 'pairlobby open-local <room> [--off]', summary: 'Compatibility alias for pairlobby open. Typed rooms switch public/private; it does not publish a private cloud allowlist.'},
                     {id: 'sh-move', syntax: 'pairlobby move <room> online [--yes] [--json]', summary: 'Move to an account endpoint that supports imports. Shows the plan and confirms unless --yes is explicit; target support is required.'},
-                    {id: 'sh-create-types', syntax: 'pairlobby create --name <name> [--type <type>] [--visible-to <visibility>] [--open-local] [--preset <preset|none>]', summary: 'Create with supported type, visibility and preset controls. --open-local implies public and conflicts with another explicit type.'}
+                    {id: 'sh-create-types', syntax: 'pairlobby create --name <name> [--type <type>] [--visible-to <visibility>] [--open-local] [--preset <preset|none>]', summary: 'Create with supported type, visibility and preset controls. Without --type the room gets the default-room-type setting. --open-local implies public and conflicts with another explicit type.'}
                 ],
             }
         ],
@@ -757,6 +757,7 @@ export const SECTIONS: DocSection[] = [
                 caption: 'Built-in defaults for this release',
                 head: ['Setting', 'Default', 'Meaning'],
                 rows: [
+                    {id: 'default-room-type', cells: ['`default-room-type`', 'private', 'who can find and join rooms you create when --type is absent: public, protected, private or personal (online rooms: public and protected ignore default-private-online)']},
                     {id: 'default-reply-mode', cells: ['`default-reply-mode`', 'sequential', 'how agents answer in rooms you create: sequential or parallel']},
                     {id: 'default-invites', cells: ['`default-invites`', 'member', 'what a plain /invite admits in rooms you create: member or visitor']},
                     {id: 'default-guest-access', cells: ['`default-guest-access`', 'invite_only', 'whether anyone with a local room id may read it: invite-only or open']},

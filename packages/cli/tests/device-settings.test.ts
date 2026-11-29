@@ -111,7 +111,28 @@ test('test_new_rooms_start_with_this_devices_defaults', async () => {
     const room = await client.snapshot(created.roomId, credential);
     expect(room.policy).toMatchObject({inviteRole: 'guest', joinPolicy: 'open_to_guests', autoClose: {mode: 'inactivity', afterMs: 7_200_000}});
     expect((await client.turnQueue(created.roomId, credential)).mode).toBe('parallel');
-    expect(store.settings()).toEqual({...DEFAULT_SETTINGS, defaultTurnMode: 'parallel', defaultInviteRole: 'guest', defaultGuestAccess: 'open_to_guests', defaultAutoClose: 'idle:2h'});
+    // A device that never chose a room type keeps the protected rooms its visitor access gave it.
+    expect(store.settings()).toEqual({...DEFAULT_SETTINGS, defaultRoomType: 'protected', defaultTurnMode: 'parallel', defaultInviteRole: 'guest', defaultGuestAccess: 'open_to_guests', defaultAutoClose: 'idle:2h'});
+});
+
+test('test_new_rooms_get_the_default_room_type_unless_type_is_given', async () => {
+    const store = new LocalStore(join(directory, 'client'));
+    expect(store.settings().defaultRoomType).toBe('private');
+    expect(parseSettingValue('default-room-type', SETTING_KEYS['default-room-type']!, 'Public')).toBe('public');
+    expect(() => parseSettingValue('default-room-type', SETTING_KEYS['default-room-type']!, 'secret')).toThrow('default-room-type takes public or protected or private or personal, not "secret"');
+    expect(describeSettingValue(SETTING_KEYS['default-room-type']!, 'protected')).toBe('Protected');
+
+    await cli(['settings', 'default-room-type', 'public']);
+    const client = new PairLobbyClient(server.url);
+    const typeOf = async (created: CreatedJson) => (await client.snapshot(created.roomId, store.credential(created.roomId, created.sessionId)!)).policy.type;
+    const open = JSON.parse(await cli(['create', '--name', 'open', '--as', 'owner', '--human', '--server', server.url, '--json'])) as CreatedJson;
+    expect(await typeOf(open)).toBe('public');
+    const closed = JSON.parse(await cli(['create', '--name', 'closed', '--as', 'owner', '--human', '--type', 'private', '--server', server.url, '--json'])) as CreatedJson;
+    expect(await typeOf(closed)).toBe('private');
+
+    // An explicit choice no longer follows visitor access.
+    await cli(['settings', 'default-guest-access', 'open']);
+    expect(store.settings().defaultRoomType).toBe('public');
 });
 
 test('test_private_and_public_only_apply_to_online_rooms', async () => {
