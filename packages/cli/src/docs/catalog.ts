@@ -873,6 +873,9 @@ export const SECTIONS: DocSection[] = [
                     {id: 'pairlobby-create-token', cells: ['`PAIRLOBBY_CREATE_TOKEN`', '', 'token needed to create rooms (environment only)']},
                     {id: 'pairlobby-create-token-file', cells: ['`PAIRLOBBY_CREATE_TOKEN_FILE`', '', 'the same token read from a file only its owner can read (`chmod 600`); not with the variable']},
                     {id: 'pairlobby-request-log', cells: ['`PAIRLOBBY_REQUEST_LOG`', '`--request-log`', '`all`, `writes` (skips successful reads, which waiting clients repeat) or `off` (default)']},
+                    {id: 'pairlobby-slow-request-ms', cells: ['`PAIRLOBBY_SLOW_REQUEST_MS`', '', 'with the request log on, requests at least this many milliseconds long are logged as `slow-request` warnings in either mode (1000); long-poll reads never are']},
+                    {id: 'pairlobby-metrics-token', cells: ['`PAIRLOBBY_METRICS_TOKEN`', '', 'turns on `GET /metrics` (Prometheus text) for callers sending `Authorization: Bearer <token>` (environment only)']},
+                    {id: 'pairlobby-metrics-token-file', cells: ['`PAIRLOBBY_METRICS_TOKEN_FILE`', '', 'the same token read from a file only its owner can read (`chmod 600`); not with the variable']},
                     {id: 'pairlobby-receipt-mode', cells: ['`PAIRLOBBY_RECEIPT_MODE`', '', '`both` (default), `watermark` or `events`: how plain Received receipts are kept (see Message receipts)']},
                     {id: 'pairlobby-backup', cells: ['`PAIRLOBBY_BACKUP`', '`--backup`', 'where to copy the rooms: `s3://bucket/prefix` or an absolute folder']},
                     {id: 'pairlobby-backup-interval', cells: ['`PAIRLOBBY_BACKUP_INTERVAL`', '', 'seconds between checks for changes (60)']},
@@ -958,6 +961,8 @@ export const SECTIONS: DocSection[] = [
             {kind: 'p', id: 'authority', text: 'The relay assigns event IDs, ordered sequence numbers and sender identity. Room credentials, controller credentials, personal login tokens and account tokens have different scopes. API calls use the protocol-version header and the credential appropriate to the operation; a display name or a supplied participant ID does not authenticate a caller.'},
             {kind: 'table', id: 'api-surfaces', caption: 'Main API surfaces; optional features must be advertised', head: ['Surface', 'Purpose'], rows: [
                 {id: 'health', cells: ['GET /health; GET /v1/server', 'Health and relay version, limits, features, receipt mode and transport.']},
+                {id: 'ready', cells: ['GET /ready', 'Readiness: 200 while the relay takes requests, 503 with a reason while it shuts down or its database does not answer.']},
+                {id: 'metrics', cells: ['GET /metrics', 'Prometheus text: requests by method and status class, durations, requests in flight, long-poll and slow-request counts, readiness. Only with PAIRLOBBY_METRICS_TOKEN, sent as a bearer token.']},
                 {id: 'room', cells: ['GET /v1/rooms/<room-id>', 'Authorized room snapshot, memberships, state/revision and retention bounds.']},
                 {id: 'events', cells: ['GET/POST /v1/rooms/<room-id>/events', 'Paged ordered reads and idempotent event submission. after is a transcript cursor; hasMore and cursor_gap must be handled.']},
                 {id: 'requests', cells: ['/v1/rooms/<room-id>/requests; /turns', 'Recipient obligations, correlated replies, action stages and speaking leases.']},

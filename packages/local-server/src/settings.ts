@@ -36,6 +36,10 @@ export type RelaySettings = {
     /** Caps every new room gets; unset ones keep the built-in defaults. */
     roomLimits: Partial<RoomLimits>;
     requestLog?: RequestLogMode;
+    /** With the request log on, requests at least this slow are logged as warnings; unset uses 1000. */
+    slowRequestMs?: number;
+    /** Turns on `GET /metrics` for callers sending this token. */
+    metricsToken?: string;
     /** How plain receipts are kept; unset keeps the relay's default, `both`. */
     receiptMode?: ReceiptMode;
     backup?: RelayBackupSettings;
@@ -56,7 +60,7 @@ type Source = {flag?: string; variable: string};
 const DISCOVERY_VARIABLES = ['PAIRLOBBY_DISCOVERY_NAME', 'PAIRLOBBY_LOGIN_MODE', 'PAIRLOBBY_LOGIN_HELP', 'PAIRLOBBY_SUPPORT_URL', 'PAIRLOBBY_MEMBERS_FILE', 'PAIRLOBBY_TEAM_TOKEN_LOGIN'];
 
 /** Every variable `serve` reads, for help text and documentation. */
-export const RELAY_VARIABLES = ['PAIRLOBBY_HOST', 'PAIRLOBBY_PORT', 'PAIRLOBBY_DATA_DIR', 'PAIRLOBBY_PUBLIC_URL', 'PAIRLOBBY_TRUSTED_PROXY_HEADER', 'PAIRLOBBY_PROXY_IS_ACCESS_GATE', 'PAIRLOBBY_ALLOWED_HOSTS', 'PAIRLOBBY_CREATE_TOKEN', 'PAIRLOBBY_CREATE_TOKEN_FILE', 'PAIRLOBBY_REQUEST_LOG', 'PAIRLOBBY_RECEIPT_MODE', 'PAIRLOBBY_BACKUP', 'PAIRLOBBY_BACKUP_INTERVAL', 'PAIRLOBBY_BACKUP_KEEP', 'PAIRLOBBY_BACKUP_S3_ENDPOINT', 'PAIRLOBBY_NO_RESTORE', ...DISCOVERY_VARIABLES, ...Object.values(LIMIT_VARIABLES), ...ROOM_LIMIT_VARIABLES.map(({variable}) => variable)];
+export const RELAY_VARIABLES = ['PAIRLOBBY_HOST', 'PAIRLOBBY_PORT', 'PAIRLOBBY_DATA_DIR', 'PAIRLOBBY_PUBLIC_URL', 'PAIRLOBBY_TRUSTED_PROXY_HEADER', 'PAIRLOBBY_PROXY_IS_ACCESS_GATE', 'PAIRLOBBY_ALLOWED_HOSTS', 'PAIRLOBBY_CREATE_TOKEN', 'PAIRLOBBY_CREATE_TOKEN_FILE', 'PAIRLOBBY_REQUEST_LOG', 'PAIRLOBBY_SLOW_REQUEST_MS', 'PAIRLOBBY_METRICS_TOKEN', 'PAIRLOBBY_METRICS_TOKEN_FILE', 'PAIRLOBBY_RECEIPT_MODE', 'PAIRLOBBY_BACKUP', 'PAIRLOBBY_BACKUP_INTERVAL', 'PAIRLOBBY_BACKUP_KEEP', 'PAIRLOBBY_BACKUP_S3_ENDPOINT', 'PAIRLOBBY_NO_RESTORE', ...DISCOVERY_VARIABLES, ...Object.values(LIMIT_VARIABLES), ...ROOM_LIMIT_VARIABLES.map(({variable}) => variable)];
 
 function described({flag, variable}: Source): string {
     return flag ? `--${flag} (${variable})` : variable;
@@ -81,11 +85,12 @@ export function parsePublicUrl(value: string, source: Source = {flag: 'public-ur
 }
 
 /** The token from the variable, or from a file only its owner can read; never both, never from a flag. */
-function createToken(environment: RelayEnvironment): string | undefined {
-    const inline = environment['PAIRLOBBY_CREATE_TOKEN'] || undefined;
-    const file = environment['PAIRLOBBY_CREATE_TOKEN_FILE']?.trim() || undefined;
+/** A secret from `<NAME>` or the owner-only file `<NAME>_FILE`, never both. */
+function secretSetting(environment: RelayEnvironment, name: string, what: string): string | undefined {
+    const inline = environment[name] || undefined;
+    const file = environment[`${name}_FILE`]?.trim() || undefined;
     if (inline && file) {
-        throw new RelaySettingsError('set PAIRLOBBY_CREATE_TOKEN or PAIRLOBBY_CREATE_TOKEN_FILE, not both');
+        throw new RelaySettingsError(`set ${name} or ${name}_FILE, not both`);
     }
     if (!file) {
         return inline;
@@ -94,14 +99,14 @@ function createToken(environment: RelayEnvironment): string | undefined {
     try {
         mode = statSync(file).mode;
     } catch {
-        throw new RelaySettingsError(`PAIRLOBBY_CREATE_TOKEN_FILE names ${file}, which cannot be read`);
+        throw new RelaySettingsError(`${name}_FILE names ${file}, which cannot be read`);
     }
     if (process.platform !== 'win32' && (mode & 0o077) !== 0) {
         throw new RelaySettingsError(`${file} must be readable only by its owner: chmod 600 ${file}`);
     }
     const token = readFileSync(file, 'utf8').trim();
     if (!token) {
-        throw new RelaySettingsError(`${file} is empty; put the create token in it`);
+        throw new RelaySettingsError(`${file} is empty; put the ${what} in it`);
     }
     return token;
 }
@@ -126,7 +131,9 @@ export function relaySettings(flags: RelayFlags, environment: RelayEnvironment):
         throw new RelaySettingsError(`${described({flag: 'request-log', variable: 'PAIRLOBBY_REQUEST_LOG'})} must be all, writes or off, not "${requestLog}"`);
     }
 
-    const token = createToken(environment);
+    const token = secretSetting(environment, 'PAIRLOBBY_CREATE_TOKEN', 'create token');
+    const metricsToken = secretSetting(environment, 'PAIRLOBBY_METRICS_TOKEN', 'metrics token');
+    const slowRequest = environment['PAIRLOBBY_SLOW_REQUEST_MS']?.trim() || undefined;
     const backup = backupSettings(flags, environment);
     const membersFile = environment['PAIRLOBBY_MEMBERS_FILE']?.trim() || undefined;
     const discovery = discoverySettings(environment, token !== undefined, membersFile !== undefined);
@@ -159,6 +166,8 @@ export function relaySettings(flags: RelayFlags, environment: RelayEnvironment):
         limits,
         roomLimits,
         ...(requestLog && requestLog !== 'off' ? {requestLog: requestLog as RequestLogMode} : {}),
+        ...(slowRequest ? {slowRequestMs: wholeNumber(slowRequest, {variable: 'PAIRLOBBY_SLOW_REQUEST_MS'}, 1, 3_600_000)} : {}),
+        ...(metricsToken ? {metricsToken} : {}),
         ...(receiptMode ? {receiptMode: receiptMode as ReceiptMode} : {}),
         ...(backup ? {backup} : {}),
         discovery

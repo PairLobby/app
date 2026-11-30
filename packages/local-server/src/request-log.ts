@@ -12,12 +12,16 @@ export type RequestLogOptions = {
     mode: RequestLogMode;
     /** Receives each line; a service writes it to standard output for its log collector. */
     write: (line: string) => void;
+    /** A request at least this slow is logged as a warning in either mode; long-poll reads never are. Default 1000. */
+    slowMs?: number;
 };
+
+export const DEFAULT_SLOW_REQUEST_MS = 1000;
 
 export type RequestLogLine = {
     ts: string;
     level: 'info' | 'warn';
-    event: 'request';
+    event: 'request' | 'slow-request';
     requestId: string;
     method: string;
     route: string;
@@ -26,7 +30,7 @@ export type RequestLogLine = {
     roomHash?: string;
 };
 
-type RequestLogEntry = {requestId: string; method: string; path: string; status: number; ms: number; at: Date};
+type RequestLogEntry = {requestId: string; method: string; path: string; status: number; ms: number; at: Date; slow?: boolean};
 
 export const REQUEST_ID_HEADER = 'x-request-id';
 
@@ -57,12 +61,18 @@ export function roomHashOf(path: string): string | undefined {
     return createHash('sha256').update(segments[2]).digest('hex').slice(0, 8);
 }
 
-export function shouldLog(mode: RequestLogMode, method: string, status: number): boolean {
-    return mode === 'all' || status >= 400 || !['GET', 'HEAD'].includes(method);
+/** A read that waits for new events (`wait` above zero), so its time says nothing about the relay. */
+export function isLongPoll(url: string): boolean {
+    const query = url.split('?', 2)[1];
+    return query !== undefined && Number(new URLSearchParams(query).get('wait') ?? 0) > 0;
 }
 
-export function requestLogLine({requestId, method, path, status, ms, at}: RequestLogEntry): string {
+export function shouldLog(mode: RequestLogMode, method: string, status: number, slow = false): boolean {
+    return slow || mode === 'all' || status >= 400 || !['GET', 'HEAD'].includes(method);
+}
+
+export function requestLogLine({requestId, method, path, status, ms, at, slow = false}: RequestLogEntry): string {
     const roomHash = roomHashOf(path);
-    const line: RequestLogLine = {ts: at.toISOString(), level: status >= 500 ? 'warn' : 'info', event: 'request', requestId, method, route: routePattern(path), status, ms, ...(roomHash ? {roomHash} : {})};
+    const line: RequestLogLine = {ts: at.toISOString(), level: status >= 500 || slow ? 'warn' : 'info', event: slow ? 'slow-request' : 'request', requestId, method, route: routePattern(path), status, ms, ...(roomHash ? {roomHash} : {})};
     return JSON.stringify(line);
 }

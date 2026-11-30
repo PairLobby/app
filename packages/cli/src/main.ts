@@ -3165,7 +3165,7 @@ async function serve(store: LocalStore, values: Values): Promise<number> {
     const network = relayNetwork(store, values, settings.host !== undefined);
     const host = settings.host ?? (network === 'off' ? '127.0.0.1' : '0.0.0.0');
     const port = settings.port ?? DEFAULT_RELAY_PORT;
-    const {publicUrl, trustedProxyHeader, proxyIsAccessGate, createToken, membersFile, teamTokenLogin, allowedHosts, limits, roomLimits, requestLog, receiptMode, discovery} = settings;
+    const {publicUrl, trustedProxyHeader, proxyIsAccessGate, createToken, membersFile, teamTokenLogin, allowedHosts, limits, roomLimits, requestLog, slowRequestMs, metricsToken, receiptMode, discovery} = settings;
     const writeLine = (line: string) => process.stdout.write(`${line}\n`);
     const backup = settings.backup ? {target: backupTarget(settings.backup.location), intervalMs: settings.backup.intervalMs, keep: settings.backup.keep, restore: settings.backup.restore, log: writeLine} : undefined;
     // Tailnet devices may address this one by its MagicDNS names, which are not interface addresses.
@@ -3177,7 +3177,7 @@ async function serve(store: LocalStore, values: Values): Promise<number> {
     }
     let running;
     try {
-        running = await startServer({version: VERSION, host, port, dataFile: join(dataDir, 'rooms.sqlite'), ...(publicUrl ? {publicUrl} : {}), ...(trustedProxyHeader ? {trustedProxyHeader} : {}), ...(proxyIsAccessGate ? {proxyIsAccessGate} : {}), ...(createToken ? {createToken} : {}), ...(membersFile ? {members: {file: membersFile, log: writeLine}} : {}), ...(teamTokenLogin === false ? {teamTokenLogin} : {}), allowedHosts, limits, roomLimits, discovery, ...(requestLog ? {requestLog: {mode: requestLog, write: writeLine}} : {}), ...(receiptMode ? {receiptMode} : {}), ...(backup ? {backup} : {}), peers: network === 'tailscale' ? 'tailscale' : 'any', hostnames: tailscaleNames(tailnet), advertise: network === 'lan'});
+        running = await startServer({version: VERSION, host, port, dataFile: join(dataDir, 'rooms.sqlite'), ...(publicUrl ? {publicUrl} : {}), ...(trustedProxyHeader ? {trustedProxyHeader} : {}), ...(proxyIsAccessGate ? {proxyIsAccessGate} : {}), ...(createToken ? {createToken} : {}), ...(membersFile ? {members: {file: membersFile, log: writeLine}} : {}), ...(teamTokenLogin === false ? {teamTokenLogin} : {}), allowedHosts, limits, roomLimits, discovery, ...(requestLog ? {requestLog: {mode: requestLog, write: writeLine, ...(slowRequestMs ? {slowMs: slowRequestMs} : {})}} : {}), ...(metricsToken ? {metricsToken} : {}), ...(receiptMode ? {receiptMode} : {}), ...(backup ? {backup} : {}), peers: network === 'tailscale' ? 'tailscale' : 'any', hostnames: tailscaleNames(tailnet), advertise: network === 'lan'});
     } catch (error) {
         // Say what is wrong and what to do, rather than surfacing a raw errno. The
         // occupant is never probed: something else owning the port is not ours to poke.
