@@ -80,6 +80,7 @@ import {waitForReply} from './reply-wait.js';
 import {trustLocalCertificates} from './trust.js';
 import {suspendedReplyParents} from './reply-watches.js';
 import {COMPLETION_HELP, completionScript, shellCompletions} from './shell-completion.js';
+import {deleteAgentPreset, formatAgentPresets, saveAgentPreset, withAgentPreset} from './agent-presets.js';
 
 type LocalIdentity = {nameSource: 'room' | 'profile'; displayName: string; kind: 'agent' | 'human'; sessionId: string; capabilities?: AdapterCapabilities};
 
@@ -129,6 +130,9 @@ const OPTIONS = {
     clear: {type: 'boolean'},
     force: {type: 'boolean'},
     preset: {type: 'string'},
+    'save-preset': {type: 'string'},
+    presets: {type: 'boolean'},
+    'delete-preset': {type: 'string'},
     file: {type: 'string', multiple: true},
     'file-retention': {type: 'string'},
     search: {type: 'string'},
@@ -239,6 +243,8 @@ const HELP = `pairlobby
   pairlobby shared [--json]          the agents this device shares, with their last heartbeat
   pairlobby spawn <claude|codex|qwen> [model] [--name name] [--effort level]
                                     create a new background agent in a saved room
+  pairlobby spawn --preset <name>    start one from an agent preset; --save-preset <name> on a spawn saves one,
+                                    --presets lists them, --delete-preset <name> removes one
   pairlobby completion bash|zsh      Tab completion for pairlobby spawn: add  eval "$(pairlobby completion zsh)"  to ~/.zshrc
   pairlobby setup <url>              use your organisation's PairLobby for login and online rooms (asks first)
   pairlobby setup --show|--use <name>|--remove <name>|--reset
@@ -386,16 +392,31 @@ async function main(argv: string[]): Promise<number> {
     }
     if (positionals[0] === 'spawn') {
         const commandIndex = tokens.find((token) => token.kind === 'positional')!.index;
-        const options = parseSpawnOptions(argv.filter((_, index) => index !== commandIndex), true);
-        if (options.help) {
+        const parsed = parseSpawnOptions(argv.filter((_, index) => index !== commandIndex), true);
+        if (parsed.help) {
             out(SPAWN_HELP);
             return 0;
         }
         const store = new LocalStore();
+        if (parsed.listPresets) {
+            parsed.json ? json({presets: store.agentPresets()}) : out(formatAgentPresets(store.agentPresets()));
+            return 0;
+        }
+        if (parsed.deletePreset !== undefined) {
+            const deleted = deleteAgentPreset(store, parsed.deletePreset);
+            parsed.json ? json({deleted: parsed.deletePreset}) : out(deleted);
+            return 0;
+        }
+        const options = withAgentPreset(store, parsed);
         const room = resolveRoom(store, options.room);
         const actor = options.session || process.env['PAIRLOBBY_SESSION'] ? select(store, room.roomId, options.session) : await selectHumanSession(store, room);
         const result = await spawnAgent({store, roomId: room.roomId, sessionId: actor.session.sessionId}, options);
-        options.json ? json(result) : out(formatSpawnResult(result));
+        const saved = options.savePreset === undefined ? undefined : saveAgentPreset(store, options.savePreset, options);
+        if (options.json) {
+            json({...result, ...(options.savePreset === undefined ? {} : {savedPreset: options.savePreset})});
+        } else {
+            out(saved === undefined ? formatSpawnResult(result) : `${formatSpawnResult(result)}\n${saved}`);
+        }
         return 0;
     }
     if (values.version) {

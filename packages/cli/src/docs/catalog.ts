@@ -237,6 +237,10 @@ export const SECTIONS: DocSection[] = [
             {kind: 'h3', id: 'control-heading', text: 'Stopping, starting and recovery'},
             {kind: 'p', id: 'control', text: '`/agent stop <name-or-id>` stops that receiver; the agent stays in the room and requests can queue. `/agent start <name-or-id>` resumes its saved configuration. Both work only on agents spawned by your current human session.'},
             {kind: 'note', id: 'not-interrupt', tone: 'caution', text: 'Stopping is not a verified interrupt: tools the agent already started may keep running. Use `/interrupt <name>` for a targeted managed-turn cancellation request, then read the outcome the runtime reports; tool cancellation may remain unknown.'},
+            {kind: 'h3', id: 'agent-presets-heading', text: 'Agent presets'},
+            {kind: 'p', id: 'agent-presets', text: 'Add `--save-preset <name>` to a spawn to save its runtime, model, effort, workdir and request limits on this device; `--preset <name>` starts another agent from it, with any options you type taking precedence. `--presets` lists them and `--delete-preset <name>` removes one. Agent presets hold no credentials, room or name, and are separate from room presets (`/preset`).'},
+            {kind: 'example', id: 'agent-preset-save', scope: 'room', label: 'Spawn and save the setup', code: '/codex --effort high --workdir /path/to/project --save-preset reviewer'},
+            {kind: 'example', id: 'agent-preset-use', scope: 'room', label: 'Start another from it', code: '/spawn --preset reviewer --name second-reviewer'},
             {kind: 'p', id: 'resume', text: 'If a spawn is cut off, it prints an operation id. `/spawn --resume <operation-id>` in the room, or `pairlobby spawn --resume <operation-id> --room <room-id>`, finishes it with the saved identity and settings.'}
         ]
     },
