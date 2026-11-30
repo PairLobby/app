@@ -5,6 +5,8 @@ import {receiverRuntimeName} from './receiver-runtime.js';
 import type {ReceiverRuntimeName} from './receiver-runtime.js';
 import {parseManagedDuration} from './device-settings.js';
 import {validateManagedDeadline} from './managed-deadline.js';
+import {RUNTIME_EFFORTS, localModelCatalog} from './model-catalog.js';
+import type {ModelCatalog} from './model-catalog.js';
 
 export type SpawnOptions = {runtime?: ReceiverRuntimeName; model?: string; name?: string; effort?: string; workdir?: string; taskIdleTimeoutMs?: number; taskTimeoutMs?: number; resume?: string; room?: string; session?: string; json?: boolean; help?: boolean};
 export const SPAWN_HELP = `Spawn a local background agent in this room:
@@ -17,9 +19,10 @@ export const SPAWN_HELP = `Spawn a local background agent in this room:
   /agent start|stop <name|id>      manage your own spawned receivers
 
 Outside chat: pairlobby spawn <runtime> [model] [options] --room <room> [--session <human-session>] [--json]
+Shell Tab completion: eval "$(pairlobby completion zsh)" in ~/.zshrc, or completion bash in ~/.bashrc.
 Agent table: arrows/Tab move, PgUp/PgDn page, Enter/double-click copy, R refresh, Esc close.
 Origin identifies This session, Other session, or Joined externally; private metadata may be unavailable.
-Use --model instead of the positional model if preferred. Quote names/paths containing spaces.
+Use --model instead of the positional model if preferred. Tab completes models and effort levels. Quote names/paths containing spaces.
 Use --task-idle-timeout and --task-timeout to override this device's managed-request limits for one agent.
 Codex effort is checked against its model catalog before inference. Claude requires a CLI with --effort support.
 Qwen effort overrides are not supported by this adapter. Provider/model access is verified on the first task.
@@ -149,7 +152,7 @@ export function validateEffort(runtime: ReceiverRuntimeName, effort: string): vo
     if (runtime === 'qwen') {
         throw new UsageError('Qwen effort overrides are not supported by this adapter. Omit --effort to use its provider configuration.');
     }
-    const levels = runtime === 'claude' ? ['low', 'medium', 'high', 'xhigh', 'max'] : ['none', 'minimal', 'low', 'medium', 'high', 'xhigh', 'max', 'ultra'];
+    const levels = RUNTIME_EFFORTS[runtime];
     if (!levels.includes(effort)) {
         throw new UsageError(`${runtime} effort must be one of: ${levels.join(', ')}. Model support varies.`);
     }
@@ -159,7 +162,32 @@ export function isAgentCommand(line: string): boolean {
     return /^\/(spawn|claude|codex|qwen|agents|agent)(?:\s|$)/.test(line);
 }
 
-export function completeAgentCommand(line: string): string[] | null {
+export type AgentCompletionOptions = {cli?: boolean; catalog?: ModelCatalog};
+
+const VALUE_FLAGS = ['--model', '--name', '--effort', '--workdir', '--task-idle-timeout', '--task-timeout', '--resume', '--room', '--session'];
+
+/** The model and workdir already on the line, by flag or as the one positional model. */
+function spawnWords(words: string[]): {model?: string | undefined; workdir?: string | undefined; positionals: number} {
+    let model: string | undefined, workdir: string | undefined, positionals = 0;
+    for (let index = 0; index < words.length; index++) {
+        const word = words[index]!;
+        if (VALUE_FLAGS.includes(word)) {
+            const value = words[++index];
+            if (word === '--model') {
+                model = value;
+            } else if (word === '--workdir') {
+                workdir = value;
+            }
+        } else if (!word.startsWith('-')) {
+            positionals += 1;
+            model ??= word;
+        }
+    }
+    return {model, workdir, positionals};
+}
+
+/** Commands, flags, then models and effort levels; a model typed by hand is never refused. */
+export function completeAgentCommand(line: string, {cli = false, catalog}: AgentCompletionOptions = {}): string[] | null {
     if (!line.startsWith('/')) {
         return null;
     }
@@ -173,8 +201,11 @@ export function completeAgentCommand(line: string): string[] | null {
     if (!/^\/(?:claude|codex|qwen|spawn)\s/.test(line)) {
         return [];
     }
+    const start = line.lastIndexOf(' ') + 1;
+    let before: string[];
     try {
         splitCommand(line);
+        before = splitCommand(line.slice(0, start));
     } catch {
         // A flag-looking word inside an unfinished quoted value is still data.
         return [];
@@ -182,8 +213,30 @@ export function completeAgentCommand(line: string): string[] | null {
     if (line.startsWith('/spawn ') && line.trim().split(/\s+/).length <= 2 && !line.slice(7).includes(' ')) {
         return ['claude', 'codex', 'qwen', '--resume', '--help'].filter((word) => word.startsWith(line.slice(7))).map((word) => '/spawn ' + word + ' ');
     }
-    const start = line.lastIndexOf(' ') + 1;
+    const spawn = before[0] === '/spawn';
+    const runtime = receiverRuntimeName(spawn ? before[1] : before[0]!.slice(1));
+    const words = before.slice(spawn ? 2 : 1);
+    if (!runtime || words.includes('--resume') || words.includes('--help')) {
+        return [];
+    }
     const prefix = line.slice(start);
-    const flags = /^\/(?:qwen|spawn qwen)\s/.test(line) ? ['--model', '--name', '--workdir', '--task-idle-timeout', '--task-timeout', '--help'] : ['--model', '--name', '--effort', '--workdir', '--task-idle-timeout', '--task-timeout', '--help'];
-    return prefix.startsWith('-') ? flags.filter((flag) => flag.startsWith(prefix)).map((flag) => line.slice(0, start) + flag + ' ') : [];
+    const previous = words.at(-1);
+    const {model, workdir, positionals} = spawnWords(words);
+    const source = catalog ?? localModelCatalog({workdir});
+    let choices: string[];
+    if (previous === '--model') {
+        choices = source.models(runtime).map((entry) => entry.id);
+    } else if (previous === '--effort') {
+        choices = runtime === 'qwen' ? [] : source.efforts(runtime, model);
+    } else if (previous !== undefined && VALUE_FLAGS.includes(previous)) {
+        return [];
+    } else if (prefix.startsWith('-')) {
+        const flags = ['--model', '--name', ...(runtime === 'qwen' ? [] : ['--effort']), '--workdir', '--task-idle-timeout', '--task-timeout', ...(cli ? ['--room', '--session', '--json'] : []), '--help'];
+        choices = flags.filter((flag) => !words.includes(flag) || flag === '--help');
+    } else if (positionals === 0 && model === undefined) {
+        choices = source.models(runtime).map((entry) => entry.id);
+    } else {
+        return [];
+    }
+    return choices.filter((choice) => choice.startsWith(prefix)).map((choice) => line.slice(0, start) + choice + ' ');
 }
