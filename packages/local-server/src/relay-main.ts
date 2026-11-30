@@ -30,6 +30,8 @@ Settings (a flag wins over its variable)
   --trusted-proxy-header   PAIRLOBBY_TRUSTED_PROXY_HEADER such as x-forwarded-for, behind a load balancer
   --proxy-is-access-gate   PAIRLOBBY_PROXY_IS_ACCESS_GATE 1 when only allowed callers can reach the proxy
   --request-log <mode>     PAIRLOBBY_REQUEST_LOG          all, writes or off (default)
+                           PAIRLOBBY_SLOW_REQUEST_MS      with the request log on, warn about requests this slow (default 1000)
+                           PAIRLOBBY_METRICS_TOKEN(_FILE) serve GET /metrics to callers sending this token
   --backup <place>         PAIRLOBBY_BACKUP               s3://bucket/prefix or an absolute folder
   --no-restore             PAIRLOBBY_NO_RESTORE=1         start empty on an empty disk
                            PAIRLOBBY_CREATE_TOKEN(_FILE)  token needed to create rooms
@@ -104,7 +106,8 @@ async function serve(flags: RelayFlags, dataDir: string | undefined): Promise<nu
         limits: settings.limits,
         roomLimits: settings.roomLimits,
         discovery: settings.discovery,
-        ...(settings.requestLog ? {requestLog: {mode: settings.requestLog, write: writeLine}} : {}),
+        ...(settings.requestLog ? {requestLog: {mode: settings.requestLog, write: writeLine, ...(settings.slowRequestMs ? {slowMs: settings.slowRequestMs} : {})}} : {}),
+        ...(settings.metricsToken ? {metricsToken: settings.metricsToken} : {}),
         ...(settings.receiptMode ? {receiptMode: settings.receiptMode} : {}),
         ...(backup ? {backup} : {})
     });

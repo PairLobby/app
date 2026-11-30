@@ -3,6 +3,7 @@
 //! socket says about each caller; every protocol rule stays in the kernel.
 
 import {createServer as createHttpServer, type IncomingMessage, type Server, type ServerResponse} from 'node:http';
+import {timingSafeEqual} from 'node:crypto';
 import {mkdirSync} from 'node:fs';
 import {hostname, networkInterfaces} from 'node:os';
 import {dirname} from 'node:path';
@@ -15,7 +16,8 @@ import {ABSOLUTE_MAX_FILE_BYTES, DEFAULT_ROOM_POLICY, ProtocolError} from '@pair
 import type {ReceiptMode, RoomPolicy} from '@pairlobby/protocol';
 
 import {advertiseRelay, isLocalNetworkAddress, isLoopbackAddress, isTailscaleAddress} from './network.js';
-import {REQUEST_ID_HEADER, requestIdFor, requestLogLine, shouldLog} from './request-log.js';
+import {RelayMetrics} from './metrics.js';
+import {DEFAULT_SLOW_REQUEST_MS, REQUEST_ID_HEADER, isLongPoll, requestIdFor, requestLogLine, shouldLog} from './request-log.js';
 import {restoreLatest, startBackups} from './backup.js';
 import type {BackupSchedule, BackupScheduleOptions, RestoreResult} from './backup.js';
 import type {RequestLogOptions} from './request-log.js';
@@ -74,6 +76,8 @@ export interface ServeOptions {
     receiptMode?: ReceiptMode;
     /** One JSON line per request for a log collector; absent logs nothing. */
     requestLog?: RequestLogOptions;
+    /** Serves `GET /metrics` to callers sending `Authorization: Bearer <token>`; absent, there is no metrics endpoint. */
+    metricsToken?: string;
     /** Copies the database while it runs and once more on close; on a disk with no database, the newest copy is restored first unless `restore` is false. */
     backup?: BackupScheduleOptions & {restore?: boolean};
 }
@@ -203,14 +207,45 @@ function listen(options: ServeOptions, restore: RestoreResult | undefined): Prom
     sweep?.unref();
 
     const health = JSON.stringify({service: 'pairlobby-relay', ready: true, ...(options.version ? {version: options.version} : {})});
+    const metrics = new RelayMetrics();
+    let draining = false;
+    // Ready while the relay takes requests and its database answers; a load balancer stops sending work otherwise.
+    const notReady = (): string | null => {
+        if (draining) {
+            return 'shutting down';
+        }
+        try {
+            store.changeCount();
+            return null;
+        } catch {
+            return 'the database does not answer';
+        }
+    };
+    const plain = (outgoing: ServerResponse, status: number, type: string, body: string) => {
+        outgoing.writeHead(status, {'content-type': type, 'cache-control': 'no-store'});
+        outgoing.end(body);
+    };
     const server = createHttpServer((incoming, outgoing) => {
         // Answered before the Host check and the write queue: a load balancer probes by address, and a busy relay is still alive.
-        if (incoming.method === 'GET' && (incoming.url ?? '').split('?', 1)[0] === '/health') {
-            outgoing.writeHead(200, {'content-type': 'application/json', 'cache-control': 'no-store'});
-            outgoing.end(health);
+        const path = (incoming.url ?? '').split('?', 1)[0];
+        if (incoming.method === 'GET' && path === '/health') {
+            plain(outgoing, 200, 'application/json', health);
             return;
         }
-        void respond(relay, incoming, outgoing, `http://${incoming.headers.host ?? `${host}:${port}`}`, options.requestLog);
+        if (incoming.method === 'GET' && path === '/ready') {
+            const reason = notReady();
+            plain(outgoing, reason ? 503 : 200, 'application/json', JSON.stringify({service: 'pairlobby-relay', ready: reason === null, ...(reason ? {reason} : {})}));
+            return;
+        }
+        if (incoming.method === 'GET' && path === '/metrics' && options.metricsToken) {
+            if (!bearerMatches(incoming.headers.authorization, options.metricsToken)) {
+                plain(outgoing, 401, 'application/json', JSON.stringify({error: {code: 'unauthorized', message: 'send the metrics token as Authorization: Bearer <token>'}}));
+                return;
+            }
+            plain(outgoing, 200, 'text/plain; version=0.0.4; charset=utf-8', metrics.render({ready: notReady() === null, version: options.version}));
+            return;
+        }
+        void respond(relay, incoming, outgoing, `http://${incoming.headers.host ?? `${host}:${port}`}`, options.requestLog, metrics);
     });
     // Enforced on the connection, before any request is read: the bind address alone
     // cannot say "Tailscale only" when the Tailscale address may not exist yet at boot.
@@ -245,6 +280,7 @@ function listen(options: ServeOptions, restore: RestoreResult | undefined): Prom
                 ...(restore ? {restore} : {}),
                 reloadMembers: () => members?.reload(true),
                 close: () => {
+                    draining = true;
                     members?.stop();
                     clearInterval(sweep);
                     scheduler.stop();
@@ -317,11 +353,16 @@ function shareUrls(host: string, port: number, publicUrl: string | undefined, ta
     return urls;
 }
 
-async function respond(relay: Relay, incoming: IncomingMessage, outgoing: ServerResponse, origin: string, log: RequestLogOptions | undefined): Promise<void> {
+async function respond(relay: Relay, incoming: IncomingMessage, outgoing: ServerResponse, origin: string, log: RequestLogOptions | undefined, metrics: RelayMetrics): Promise<void> {
     const started = Date.now();
     const requestId = requestIdFor(typeof incoming.headers[REQUEST_ID_HEADER] === 'string' ? incoming.headers[REQUEST_ID_HEADER] : null);
     const bodyLimit = requestBodyLimit(incoming);
+    const method = incoming.method ?? 'GET';
+    const longPoll = isLongPoll(incoming.url ?? '/');
     const disconnected = new AbortController();
+    // The status sent, or null when the caller left first; recorded once, however the request ends.
+    let sent: number | null = null;
+    metrics.begin();
     incoming.once('aborted', () => {
         disconnected.abort();
         // Expiring a streaming upload can cancel its input before a response exists.
@@ -336,10 +377,7 @@ async function respond(relay: Relay, incoming: IncomingMessage, outgoing: Server
     const finish = (status: number, headers: Record<string, string>, body?: Buffer | string) => {
         outgoing.writeHead(status, {...headers, [REQUEST_ID_HEADER]: requestId});
         outgoing.end(body);
-        const method = incoming.method ?? 'GET';
-        if (log && shouldLog(log.mode, method, status)) {
-            log.write(requestLogLine({requestId, method, path: (incoming.url ?? '/').split('?', 1)[0]!, status, ms: Date.now() - started, at: new Date(started)}));
-        }
+        sent = status;
     };
     const tooLarge = () => finish(413, {'content-type': 'application/json', connection: 'close'}, JSON.stringify({error: {code: 'payload_too_large', message: 'this request is larger than the relay accepts'}}));
     try {
@@ -359,10 +397,7 @@ async function respond(relay: Relay, incoming: IncomingMessage, outgoing: Server
         } else {
             outgoing.end();
         }
-        const method = incoming.method ?? 'GET';
-        if (log && shouldLog(log.mode, method, response.status)) {
-            log.write(requestLogLine({requestId, method, path: (incoming.url ?? '/').split('?', 1)[0]!, status: response.status, ms: Date.now() - started, at: new Date(started)}));
-        }
+        sent = response.status;
     } catch (error) {
         if (disconnected.signal.aborted) {
             return;
@@ -376,7 +411,21 @@ async function respond(relay: Relay, incoming: IncomingMessage, outgoing: Server
             return;
         }
         finish(503, {'content-type': 'application/json'}, JSON.stringify({error: {code: 'server_unavailable', message: 'the server could not complete this request'}}));
+    } finally {
+        const ms = Date.now() - started;
+        const slow = !longPoll && ms >= (log?.slowMs ?? DEFAULT_SLOW_REQUEST_MS);
+        metrics.end({method, status: sent, ms, longPoll, slow});
+        if (log && sent !== null && shouldLog(log.mode, method, sent, slow)) {
+            log.write(requestLogLine({requestId, method, path: (incoming.url ?? '/').split('?', 1)[0]!, status: sent, ms, at: new Date(started), slow}));
+        }
     }
+}
+
+/** Compares the whole header in constant time, so a wrong token says nothing about the right one. */
+function bearerMatches(header: string | undefined, token: string): boolean {
+    const offered = Buffer.from(header ?? '');
+    const expected = Buffer.from(`Bearer ${token}`);
+    return offered.length === expected.length && timingSafeEqual(offered, expected);
 }
 
 async function toRequest(incoming: IncomingMessage, origin: string, bodyLimit: number, signal: AbortSignal): Promise<Request> {
