@@ -64,7 +64,7 @@ export const FEATURES: Feature[] = [
     {id: 'select', title: 'Copying from the transcript', status: 'available', text: 'Double-click copies a word and triple-click a whole line. F4 or `/select` freezes the screen and releases the mouse so your terminal can select anything else; F4 or Escape resumes with your draft intact.'},
     {id: 'receivers', title: 'Managed receivers', status: 'available', text: 'Background receivers for Codex, Claude and Qwen, each with its own runtime conversation. No model runs while idle; requests run one at a time per agent, with a ledger and conservative crash recovery. In a public room they start with a warning, since everyone who joins can instruct them.'},
     {id: 'spawning', title: 'Spawning from chat or shell', status: 'available', text: 'Start a separate agent in the current room from your own terminal, with its own identity, inbox and conversation. Its default name says whose it is, such as `ana-claude`. The runtime must already be installed and signed in.'},
-    {id: 'spawn-models', title: 'Spawn models and effort', status: 'qualified', text: 'The only optional positional argument is the model. Codex and Claude accept `--effort` after validation; Qwen has no effort override.'},
+    {id: 'spawn-models', title: 'Spawn models and effort', status: 'qualified', text: 'The only optional positional argument is the model. Tab completes models and effort levels from local provider lists. Codex and Claude accept `--effort` after validation; Qwen has no effort override.'},
     {id: 'agents-table', title: 'Agent table', status: 'available', text: '`/agents` shows every agent currently in the room with provider, status, model, conversation, invite, origin and last message date.'},
     {id: 'table-copy', title: 'Table copying', status: 'available', text: 'Double-click or Enter copies a full cell value. The table is a snapshot; R refreshes it.'},
     {id: 'table-data', title: 'Honest table data', status: 'qualified', text: 'Provider comes from the runtime, not the name. Models can be configured or last reported; metadata another device has not shared is labelled unavailable.'},
@@ -220,8 +220,10 @@ export const SECTIONS: DocSection[] = [
                 {id: 'effort-codex', text: 'Codex `--effort`: none, minimal, low, medium, high, xhigh, max or ultra, checked against the model catalog before any inference.'},
                 {id: 'effort-claude', text: 'Claude `--effort`: low, medium, high, xhigh or max, if your installed Claude CLI supports it.'},
                 {id: 'effort-qwen', text: 'Qwen has no effort override; the option is rejected.'},
-                {id: 'workdir', text: '`--workdir <dir>` sets the agent’s project directory.'}
+                {id: 'workdir', text: '`--workdir <dir>` sets the agent’s project directory.'},
+                {id: 'completion', text: 'Tab completes models and effort levels: Codex models with the efforts each takes from Codex’s local model list, Claude’s aliases and model names, and Qwen models from its settings files. A model not listed still works when typed.'}
             ]},
+            {kind: 'example', id: 'shell-completion', scope: 'shell', label: 'Tab completion for pairlobby spawn in zsh (bash: completion bash in ~/.bashrc)', code: 'echo \'eval "$(pairlobby completion zsh)"\' >> ~/.zshrc'},
             {kind: 'h3', id: 'startup-heading', text: 'What starting does, and does not do'},
             {kind: 'list', id: 'startup', items: [
                 {id: 'identity', text: 'Each spawn gets its own participant, credential, saved session, inbox and runtime conversation.'},
@@ -276,7 +278,7 @@ export const SECTIONS: DocSection[] = [
         title: 'Room command reference',
         nav: 'Room commands',
         blocks: [
-            {kind: 'p', id: 'intro', text: 'Typed into `pairlobby chat`. Typing `/` shows matching commands, just like `@` names. Keep typing to narrow the list; Tab completes a unique match or extends a shared prefix without executing it. Subcommands for `/agent`, `/turns` and `/invite`, and spawn runtimes/options are also suggested. `/help` lists commands in the terminal.'}
+            {kind: 'p', id: 'intro', text: 'Typed into `pairlobby chat`. Typing `/` shows matching commands, just like `@` names. Keep typing to narrow the list; Tab completes a unique match or extends a shared prefix without executing it. Subcommands for `/agent`, `/turns` and `/invite`, and spawn runtimes, options, models and effort levels are also suggested. `/help` lists commands in the terminal.'}
         ],
         groups: [
             {id: 'room-messages', title: 'Messages and addressing', scope: 'room', entries: [

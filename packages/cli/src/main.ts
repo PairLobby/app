@@ -79,6 +79,7 @@ import {closeRequest, recoverRequest} from './request-recovery.js';
 import {waitForReply} from './reply-wait.js';
 import {trustLocalCertificates} from './trust.js';
 import {suspendedReplyParents} from './reply-watches.js';
+import {COMPLETION_HELP, completionScript, shellCompletions} from './shell-completion.js';
 
 type LocalIdentity = {nameSource: 'room' | 'profile'; displayName: string; kind: 'agent' | 'human'; sessionId: string; capabilities?: AdapterCapabilities};
 
@@ -238,6 +239,7 @@ const HELP = `pairlobby
   pairlobby shared [--json]          the agents this device shares, with their last heartbeat
   pairlobby spawn <claude|codex|qwen> [model] [--name name] [--effort level]
                                     create a new background agent in a saved room
+  pairlobby completion bash|zsh      Tab completion for pairlobby spawn: add  eval "$(pairlobby completion zsh)"  to ~/.zshrc
   pairlobby setup <url>              use your organisation's PairLobby for login and online rooms (asks first)
   pairlobby setup --show|--use <name>|--remove <name>|--reset
                                     which endpoint is active; switch; forget one; back to pairlobby.com
@@ -335,6 +337,25 @@ should pass --session (or set PAIRLOBBY_SESSION) on every later command.
 `;
 
 async function main(argv: string[]): Promise<number> {
+    if (argv[0] === '__complete') {
+        const matches = shellCompletions(argv.slice(1));
+        if (matches.length) {
+            out(matches.join('\n'));
+        }
+        return 0;
+    }
+    if (argv[0] === 'completion' && argv.length <= 2) {
+        const script = completionScript(argv[1]);
+        if (argv[1] === '--help') {
+            out(COMPLETION_HELP);
+            return 0;
+        }
+        if (!script) {
+            throw new UsageError(argv[1] === undefined ? COMPLETION_HELP : `pairlobby completion takes bash or zsh, not "${argv[1]}"\n${COMPLETION_HELP}`);
+        }
+        process.stdout.write(script);
+        return 0;
+    }
     const {values, positionals, tokens} = parseArgs({args: argv, options: OPTIONS, allowPositionals: true, strict: true, tokens: true});
     if (positionals[0] === 'docs') {
         const unsupported = Object.keys(values).filter((key) => !['search', 'all', 'json', 'help', 'version'].includes(key));
@@ -3286,7 +3307,7 @@ async function service(values: Values, action: string): Promise<number> {
 
 /** Reminds a person at a terminal about a newer release once the command is done; never agents or scripts. */
 function remindAboutUpdate(argv: string[]): void {
-    if (!process.stderr.isTTY || argv.includes('--json') || ['update', 'receiver-run', 'receiver-tools', 'channel', 'guard-stop'].includes(argv[0] ?? '')) {
+    if (!process.stderr.isTTY || argv.includes('--json') || ['update', 'receiver-run', 'receiver-tools', 'channel', 'guard-stop', 'completion', '__complete'].includes(argv[0] ?? '')) {
         return;
     }
     try {
