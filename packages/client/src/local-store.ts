@@ -73,6 +73,22 @@ export interface RoomPreset {
 
 type PresetLibrary = {default: string | null; presets: RoomPreset[]};
 
+/**
+ * A named spawn setup saved on this device: which runtime to start and how. Configuration
+ * only, never a credential, a room or a participant, so it can start an agent in any room.
+ */
+export interface AgentPreset {
+    name: string;
+    savedAt: number;
+    runtime: string;
+    model?: string;
+    effort?: string;
+    /** Absolute; a preset saved without one starts agents where the spawn runs. */
+    workdir?: string;
+    taskIdleTimeoutMs?: number;
+    taskTimeoutMs?: number;
+}
+
 /** Defaults for this device, so a human does not retype their identity on every join. */
 export interface Profile {
     displayName?: string;
@@ -465,6 +481,37 @@ export class LocalStore {
 
     setDefaultPreset(name: string | null): void {
         writeJsonPrivate(this.presetsFile, {...this.presetLibrary(), default: name});
+    }
+
+    private get agentPresetsFile(): string {
+        return join(this.directory, 'agent-presets.json');
+    }
+
+    agentPresets(): AgentPreset[] {
+        return readJson<{presets?: AgentPreset[]}>(this.agentPresetsFile, {}).presets ?? [];
+    }
+
+    /** Names match without regard to case, as room presets do. */
+    agentPreset(name: string): AgentPreset | undefined {
+        return this.agentPresets().find((preset) => preset.name.toLowerCase() === name.toLowerCase());
+    }
+
+    /** Adds the preset, or replaces the one with the same name. Returns true when it replaced one. */
+    saveAgentPreset(preset: AgentPreset): boolean {
+        const presets = this.agentPresets();
+        const others = presets.filter((saved) => saved.name.toLowerCase() !== preset.name.toLowerCase());
+        writeJsonPrivate(this.agentPresetsFile, {presets: [...others, preset]});
+        return others.length !== presets.length;
+    }
+
+    deleteAgentPreset(name: string): boolean {
+        const presets = this.agentPresets();
+        const others = presets.filter((saved) => saved.name.toLowerCase() !== name.toLowerCase());
+        if (others.length === presets.length) {
+            return false;
+        }
+        writeJsonPrivate(this.agentPresetsFile, {presets: others});
+        return true;
     }
 
     putCredential(roomId: string, scope: string, credential: string): void {

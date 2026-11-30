@@ -14,6 +14,7 @@ import {publicRoomWarning} from './public-room.js';
 import {receiverStatus, startReceiver, stopReceiver} from './receiver.js';
 import type {ReceiverStatus} from './receiver.js';
 import type {ReceiverRuntimeName} from './receiver-runtime.js';
+import {deleteAgentPreset, formatAgentPresets, saveAgentPreset, withAgentPreset} from './agent-presets.js';
 import {parseSpawnOptions, SPAWN_HELP, splitCommand, validateEffort} from './spawn-options.js';
 import type {SpawnOptions} from './spawn-options.js';
 import {validateManagedDeadline} from './managed-deadline.js';
@@ -281,8 +282,19 @@ export async function runAgentCommand(line: string, context: SpawnContext): Prom
     if (command === '/agent') {
         return manageAgent(context, args);
     }
-    const options = parseSpawnOptions(command === '/spawn' ? args : [command!.slice(1), ...args]);
-    return options.help ? SPAWN_HELP : formatSpawnResult(await spawnAgent(context, options));
+    const parsed = parseSpawnOptions(command === '/spawn' ? args : [command!.slice(1), ...args]);
+    if (parsed.help) {
+        return SPAWN_HELP;
+    }
+    if (parsed.listPresets) {
+        return formatAgentPresets(context.store.agentPresets());
+    }
+    if (parsed.deletePreset !== undefined) {
+        return deleteAgentPreset(context.store, parsed.deletePreset);
+    }
+    const options = withAgentPreset(context.store, parsed);
+    const spawned = formatSpawnResult(await spawnAgent(context, options));
+    return options.savePreset === undefined ? spawned : `${spawned}\n${saveAgentPreset(context.store, options.savePreset, options)}`;
 }
 
 async function manageAgent(context: SpawnContext, args: string[]): Promise<string> {
