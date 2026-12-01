@@ -67,6 +67,10 @@ export type DirectoryReadOptions = {owner?: string; after?: string; limit?: numb
 
 type HandoverRevisionResult = {revision: number; event: RoomEvent};
 
+/** Relays clamp a page to 500 records; older ones to fewer, which paging handles. */
+const REQUEST_PAGE_SIZE = 500;
+export const MAX_PENDING_REQUESTS = 100_000;
+
 export type InterruptResult = {revision: number; event: RoomEvent; fenced: string[]};
 export type RequestResolutionResult = {event: RoomEvent; request: MessageRequest; deduplicated: boolean};
 
@@ -483,17 +487,18 @@ export class PairLobbyClient {
     resumeAfterProvider(roomId: string, credential: string, requestId: string): Promise<MessageRequest> {
         return this.call('POST', `/v1/rooms/${roomId}/requests/${requestId}/resume`, credential, {});
     }
+    /** Every open request, page by page. Relays keep no cap on open requests, so neither does this; the bound only stops a relay that never ends its pages. */
     async pendingRequests(roomId: string, credential: string, recipientId?: string): Promise<MessageRequest[]> {
         const requests: MessageRequest[] = [];
         let after = 0;
-        for (let pageNumber = 0; pageNumber < 1101; pageNumber++) {
-            const page = await this.requests(roomId, credential, after, 100, recipientId);
+        while (true) {
+            const page = await this.requests(roomId, credential, after, REQUEST_PAGE_SIZE, recipientId);
             requests.push(...page.requests);
-            if (requests.length > 1100) {
-                throw new ProtocolError('server_unavailable', 'pending request limit exceeded; inbox cannot be verified');
-            }
             if (!page.hasMore) {
                 return requests;
+            }
+            if (requests.length >= MAX_PENDING_REQUESTS) {
+                throw new ProtocolError('server_unavailable', `the relay listed more than ${MAX_PENDING_REQUESTS} open requests; inbox cannot be verified`);
             }
             const next = page.requests.at(-1)?.seq;
             if (next === undefined || next <= after) {
@@ -501,7 +506,6 @@ export class PairLobbyClient {
             }
             after = next;
         }
-        throw new ProtocolError('server_unavailable', 'pending request limit exceeded; inbox cannot be verified');
     }
     request(roomId: string, credential: string, eventId: string): Promise<MessageRequest> {
         return this.call('GET', `/v1/rooms/${roomId}/requests/${eventId}`, credential);
