@@ -16,6 +16,9 @@ if (value('--model') !== 'fixture-model') {
 if (!args.includes('--bare') || value('--approval-mode') !== 'default' || value('--allowed-mcp-server-names') !== 'pairlobby_receiver' || !value('--allowed-tools').split(',').includes('mcp__pairlobby_receiver__acknowledge_message') || !value('--exclude-tools').includes('run_shell_command')) {
     throw new Error('Missing restricted receiver policy');
 }
+if (process.env.QWEN_CODE_SYSTEM_SETTINGS_PATH) {
+    record(`effort:${JSON.parse(readFileSync(process.env.QWEN_CODE_SYSTEM_SETTINGS_PATH, 'utf8')).model.reasoningEffort}`);
+}
 record(args.includes('--resume') ? 'thread/resume' : 'thread/start');
 const source = createInterface({input: process.stdin});
 let heldText = '';

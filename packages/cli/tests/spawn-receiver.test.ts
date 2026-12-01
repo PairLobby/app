@@ -51,7 +51,7 @@ test('spawned Claude, Codex and Qwen wait without inference, overlap independent
         const credential = store.credential(owner.roomId, owner.sessionId)!;
         const controller = store.credential(owner.roomId, 'controller')!;
         async function spawnAgent(runtime: string, name?: string): Promise<SpawnResult> {
-            const agent = await command<SpawnResult>(['spawn', runtime, 'fixture-model', '--room', owner.roomId, '--workdir', directory, '--task-idle-timeout', '12m', '--task-timeout', '2h', ...(name ? ['--name', name] : []), ...(runtime !== 'qwen' ? ['--effort', 'high'] : [])], runtime);
+            const agent = await command<SpawnResult>(['spawn', runtime, 'fixture-model', '--room', owner.roomId, '--workdir', directory, '--task-idle-timeout', '12m', '--task-timeout', '2h', ...(name ? ['--name', name] : []), '--effort', 'high'], runtime);
             agents.push(agent);
             expect(agent.receiver?.state).toBe('available');
             expect(agent).toMatchObject({idleTimeoutMs: 720_000, absoluteTimeoutMs: 7_200_000});
@@ -80,6 +80,7 @@ test('spawned Claude, Codex and Qwen wait without inference, overlap independent
         await waitFor(async () => (await client.turnQueue(owner.roomId, credential)).entries.filter((entry) => entry.workingAt).length === 3);
         expect(calls('codex')).toContain('effort:high');
         expect(calls('claude')).toContain('effort:high');
+        expect(calls('qwen')).toContain('effort:high');
         await waitFor(async () => (await Promise.all([first, second, third].map((id) => client.request(owner.roomId, credential, id)))).every((entry) => entry.responseEventId));
         const replay = await command<SpawnResult>(['spawn', '--resume', codex.operationId, '--room', owner.roomId]);
         expect(replay.sessionId).toBe(codex.sessionId);

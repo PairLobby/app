@@ -17,7 +17,7 @@ export type ModelCatalog = {models: (runtime: ReceiverRuntimeName) => CatalogMod
 export const RUNTIME_EFFORTS: Record<ReceiverRuntimeName, string[]> = {
     claude: ['low', 'medium', 'high', 'xhigh', 'max'],
     codex: ['none', 'minimal', 'low', 'medium', 'high', 'xhigh', 'max', 'ultra'],
-    qwen: [],
+    qwen: ['low', 'medium', 'high', 'xhigh', 'max'],
 };
 
 /** Claude Code resolves an alias to the newest model of that family. */
