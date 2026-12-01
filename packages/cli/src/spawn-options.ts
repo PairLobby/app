@@ -15,7 +15,7 @@ export const AGENT_PRESET_NAME = /^[A-Za-z0-9][A-Za-z0-9_-]{0,31}$/;
 export const SPAWN_HELP = `Spawn a local background agent in this room:
   /claude [model] [--name name] [--effort level] [--workdir directory] [--task-timeout 1h]
   /codex [model] [--name name] [--effort level] [--workdir directory] [--task-timeout 1h]
-  /qwen [model] [--name name] [--workdir directory] [--task-timeout 1h]
+  /qwen [model] [--name name] [--effort level] [--workdir directory] [--task-timeout 1h]
   /spawn <claude|codex|qwen> [model] [options]
   /spawn --resume <operation-id>    recover an interrupted spawn
   /spawn --preset <name> [options]  start an agent from a saved agent preset; options given override it
@@ -31,7 +31,7 @@ Origin identifies This session, Other session, or Joined externally; private met
 Use --model instead of the positional model if preferred. Tab completes models and effort levels. Quote names/paths containing spaces.
 Use --task-idle-timeout and --task-timeout to override this device's managed-request limits for one agent.
 Codex effort is checked against its model catalog before inference. Claude requires a CLI with --effort support.
-Qwen effort overrides are not supported by this adapter. Provider/model access is verified on the first task.
+Qwen effort is passed as its model.reasoningEffort setting, which Qwen clamps to what the model supports. Provider/model access is verified on the first task.
 Agents wait without inference and survive closing chat. /turns parallel allows independent agents to work together.`;
 
 /** Shell-like quoting only: no expansion, evaluation, or subprocess execution. */
@@ -181,9 +181,6 @@ export function validateSpawnOptions(options: SpawnOptions): SpawnOptions {
 }
 
 export function validateEffort(runtime: ReceiverRuntimeName, effort: string): void {
-    if (runtime === 'qwen') {
-        throw new UsageError('Qwen effort overrides are not supported by this adapter. Omit --effort to use its provider configuration.');
-    }
     const levels = RUNTIME_EFFORTS[runtime];
     if (!levels.includes(effort)) {
         throw new UsageError(`${runtime} effort must be one of: ${levels.join(', ')}. Model support varies.`);
@@ -275,11 +272,11 @@ export function completeAgentCommand(line: string, {cli = false, catalog, preset
     if (previous === '--model') {
         choices = source.models(runtime).map((entry) => entry.id);
     } else if (previous === '--effort') {
-        choices = runtime === 'qwen' ? [] : source.efforts(runtime, model);
+        choices = source.efforts(runtime, model);
     } else if (previous !== undefined && VALUE_FLAGS.includes(previous)) {
         return [];
     } else if (prefix.startsWith('-')) {
-        const flags = ['--model', '--name', ...(runtime === 'qwen' ? [] : ['--effort']), '--workdir', '--task-idle-timeout', '--task-timeout', '--preset', '--save-preset', ...(cli ? ['--room', '--session', '--json'] : []), '--help'];
+        const flags = ['--model', '--name', '--effort', '--workdir', '--task-idle-timeout', '--task-timeout', '--preset', '--save-preset', ...(cli ? ['--room', '--session', '--json'] : []), '--help'];
         choices = flags.filter((flag) => !words.includes(flag) || flag === '--help');
     } else if (positionals === 0 && model === undefined && named) {
         choices = source.models(runtime).map((entry) => entry.id);

@@ -98,7 +98,7 @@ test('locked rooms, missing runtimes, muted members, and agent callers do not ga
 
 test('commands validate options without broadcasting and cannot adopt another local agent', async () => {
     expect(await runAgentCommand('/codex --help', context)).toContain('/spawn');
-    await expect(runAgentCommand('/qwen --effort high', context)).rejects.toThrow('not supported');
+    await expect(runAgentCommand('/qwen --effort ultra', context)).rejects.toThrow('qwen effort must be one of: low, medium, high, xhigh, max');
     await expect(runAgentCommand('/agent stop unknown', context)).rejects.toThrow('unambiguous');
     expect((await client.snapshot(context.roomId, credential)).participants).toHaveLength(1);
 });

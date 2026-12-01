@@ -11,7 +11,7 @@ test('spawn arguments preserve quoted values without evaluating shell input', ()
 
 test.each([
     ['claude', 'model', 'name'], ['codex', 'model', '--model', 'other'], ['claude', '--name', 'all'],
-    ['claude', '--name', ''], ['claude', '--name', 'a', '--name', 'b'], ['qwen', '--effort', 'high'],
+    ['claude', '--name', ''], ['claude', '--name', 'a', '--name', 'b'], ['qwen', '--effort', 'ultra'],
     ['codex', '--effort', 'invented'], ['deepseek'], ['claude', '--workdir', ''], ['codex', '--unknown'],
     ['codex', '--session', 'someone-else'], ['--resume', 'bad'], ['codex', '--model', ''], ['--resume', 'at_' + 'A'.repeat(26), '--name', 'changed'],
     ['codex', '--task-idle-timeout', '2h', '--task-timeout', '1h'], ['codex', '--task-timeout', 'never']

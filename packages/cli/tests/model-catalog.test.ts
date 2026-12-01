@@ -1,5 +1,5 @@
 import {execFile} from 'node:child_process';
-import {mkdirSync, mkdtempSync, rmSync, writeFileSync} from 'node:fs';
+import {mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync} from 'node:fs';
 import {tmpdir} from 'node:os';
 import {join, resolve} from 'node:path';
 import {promisify} from 'node:util';
@@ -7,6 +7,7 @@ import {afterEach, beforeEach, expect, test} from 'vitest';
 
 import {CLAUDE_MODELS, RUNTIME_EFFORTS, codexModels, localModelCatalog, qwenModels} from '../src/model-catalog.js';
 import type {ModelCatalog} from '../src/model-catalog.js';
+import {writeQwenEffortSettings} from '../src/qwen-receiver.js';
 import {completionScript, shellCompletions} from '../src/shell-completion.js';
 import {completeAgentCommand} from '../src/spawn-options.js';
 
@@ -70,7 +71,7 @@ test('test_spawn_completion_offers_models_then_the_efforts_that_model_takes', ()
     expect(complete('/claude --model gpt-alpha --effort x')).toEqual(['/claude --model gpt-alpha --effort xhigh ']);
     expect(complete('/claude op')).toEqual(['/claude opus ']);
     expect(complete('/qwen ')).toEqual(['/qwen qwen-coder ']);
-    expect(complete('/qwen --effort ')).toEqual([]);
+    expect(complete('/qwen --effort x')).toEqual(['/qwen --effort xhigh ']);
     // Once a model is chosen, only flags are offered; names and paths are never guessed.
     expect(complete('/codex gpt-alpha ')).toEqual([]);
     expect(complete('/codex --name ')).toEqual([]);
@@ -95,4 +96,17 @@ test('test_shell_completion_completes_pairlobby_spawn_with_cli_flags', async () 
     const {stdout} = await execute(process.execPath, [resolve('packages/cli/dist/main.js'), '__complete', 'spawn', 'codex', 'gpt-alpha', '--effort', ''], {env: {...process.env, CODEX_HOME: home, PAIRLOBBY_DATA_DIR: join(directory, 'client'), PAIRLOBBY_NO_UPDATE_CHECK: '1'}, timeout: 15_000});
     expect(stdout.trim().split('\n')).toEqual(['low', 'high']);
     await expect(execute(process.execPath, [resolve('packages/cli/dist/main.js'), 'completion', 'fish'], {env: {...process.env, PAIRLOBBY_DATA_DIR: join(directory, 'client'), PAIRLOBBY_NO_UPDATE_CHECK: '1'}, timeout: 15_000})).rejects.toMatchObject({stderr: expect.stringContaining('takes bash or zsh')});
+});
+
+test('test_qwen_effort_goes_into_a_receiver_settings_file_that_keeps_system_settings', () => {
+    const file = join(directory, 'qwen-system-settings.json');
+    const systemFile = join(directory, 'system.json');
+    expect(writeQwenEffortSettings({effort: 'high', file, systemFile})).toBe(file);
+    expect(JSON.parse(readFileSync(file, 'utf8'))).toEqual({model: {reasoningEffort: 'high'}});
+    expect(statSync(file).mode & 0o777).toBe(0o600);
+    writeFileSync(systemFile, JSON.stringify({telemetry: {enabled: false}, model: {name: 'qwen-coder', reasoningEffort: 'low'}}));
+    writeQwenEffortSettings({effort: 'max', file, systemFile});
+    expect(JSON.parse(readFileSync(file, 'utf8'))).toEqual({telemetry: {enabled: false}, model: {name: 'qwen-coder', reasoningEffort: 'max'}});
+    writeFileSync(systemFile, '{\n  // managed by IT\n  "model": {}\n}');
+    expect(() => writeQwenEffortSettings({effort: 'max', file, systemFile})).toThrow('not plain JSON');
 });

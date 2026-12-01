@@ -84,7 +84,7 @@ These tracked guides are the published references. `.docs/` (papercuts) and work
 
 ## Remaining work and known limits
 
-- Cross-team account discovery with verified presence, model metadata sharing/name-hover details, runtime model completion, and Qwen effort mapping remain follow-ups.
+- Cross-team account discovery with verified presence and model metadata sharing/name-hover details remain follow-ups.
 - Invitations by email, contacts, organizations, and the website's handle and invitation pages are not built. Inviting by handle is for hosted rooms only.
 - Upload progress, resumable transfer, uploads from the website and iPhone app, and inline image/video previews remain follow-ups; current clients and relays stream transfers below the enforced 95 MB ceiling. Uploads reserve quota before bytes arrive and remain unavailable until verified; a legacy relay can still require a buffered client upload.
 - Sharing a relay with `network-sharing lan` is plain HTTP; `tailscale` relies on Tailscale's encryption. Finding relays on the local network needs the macOS Local Network permission for the terminal app, and tailnet discovery only tries port 8790. None of this has been exercised across more than two real devices.

@@ -32,12 +32,12 @@ test('command detection respects cursor position and leaves ordinary text and me
     expect(commandHint('/name New Name')).toBeNull();
 });
 
-test('spawn completions keep runtime options and omit unsupported Qwen effort', () => {
+test('spawn completions keep runtime options, Qwen effort included', () => {
     expect(completeChatCommand('/spawn qw')).toEqual([['/spawn qwen '], '/spawn qw']);
     expect(completeChatCommand('/claude --wo')).toEqual([['/claude --workdir '], '/claude --wo']);
     expect(commandMatches('/codex --')).toContain('/codex --effort ');
-    expect(commandMatches('/qwen --')).not.toContain('/qwen --effort ');
-    expect(commandMatches('/spawn qwen --')).not.toContain('/spawn qwen --effort ');
+    expect(commandMatches('/qwen --')).toContain('/qwen --effort ');
+    expect(commandMatches('/spawn qwen --')).toContain('/spawn qwen --effort ');
     expect(commandMatches('/agents --')).toEqual([]);
     expect(commandMatches('/agent start --')).toEqual([]);
     expect(commandMatches('/claude --name "Agent --')).toEqual([]);
