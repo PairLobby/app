@@ -10,6 +10,7 @@ import {
     INVITE_PROBE_LENGTH,
     CreateInviteRequest,
     CreateRoomRequest,
+    KERNEL_VERSION,
     PROTOCOL_VERSION,
     PROTOCOL_VERSION_HEADER,
     FileId,
@@ -632,6 +633,7 @@ export type RelayDescriptionInput = {limits: RelayLimits; features: string[]; tr
 export function describeRelay({limits, features, transport, receiptMode, info}: RelayDescriptionInput): ServerDescription {
     return {
         protocol: PROTOCOL_VERSION,
+        kernel: KERNEL_VERSION,
         ...info,
         features: [...new Set(['message-stages', ...features])],
         ...(transport ? {transport: {live: transport, ...(transport === 'long-poll' ? {maxWaitMs: MAX_EVENT_WAIT_MS} : {})}} : {}),

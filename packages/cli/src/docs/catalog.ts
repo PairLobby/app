@@ -849,7 +849,7 @@ export const SECTIONS: DocSection[] = [
                 scope: 'shell',
                 entries: [
                     {id: 'sh-setup', syntax: 'pairlobby setup [url] [--show | --use <name> | --remove <name> | --reset] [--relay <url>] [--login token|browser|none] [--yes] [--json]', summary: 'Discover or manage saved service endpoints. --endpoint <name-or-url> overrides one command without changing the default.'},
-                    {id: 'sh-doctor', syntax: 'pairlobby doctor [--server <url>] [--endpoint <name-or-url>] [--json]', summary: 'Read the selected relay’s version, protocol, features, transport and limits. It does not verify model access or execute a task.'}
+                    {id: 'sh-doctor', syntax: 'pairlobby doctor [--server <url>] [--endpoint <name-or-url>] [--json]', summary: 'Read the selected relay’s version, protocol, kernel, features, transport and limits. It does not verify model access or execute a task.'}
                 ],
             }
         ],

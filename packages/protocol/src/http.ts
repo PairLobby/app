@@ -212,6 +212,8 @@ export type RelayLimits = z.infer<typeof RelayLimits>;
  */
 export const ServerDescription = z.object({
     protocol: z.number().int().positive().optional(),
+    /** The kernel's compatibility version, `major.minor`; see KERNEL_VERSION. */
+    kernel: z.string().max(16).optional(),
     version: z.string().max(64).optional(),
     shareUrls: z.array(z.string()).optional(),
     discoverable: z.boolean().optional(),

@@ -44,12 +44,33 @@ jobs:
         run: node --test scripts/check-commit-versions.test.mjs
       - run: npm ci
       - run: npm test
+      - name: Check protocol compatibility
+        run: |
+          node --test scripts/protocol-compat.test.mjs
+          node scripts/protocol-compat.mjs
       - name: Check feature documentation coverage
         run: npm run docs:check
       - name: Test documentation synchronization
         run: node --test scripts/docs-sync.test.mjs
       - name: Package the CLI
         run: node scripts/build-distribution.mjs artifacts
+
+  # PROTOCOL-COMPAT.md: a deployment may run at most one kernel minor behind master.
+  # Set the KERNEL_DEPLOYMENTS repository variable to the relay URLs, space-separated, to turn it on.
+  deployed-kernel:
+    if: vars.KERNEL_DEPLOYMENTS != ''
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v6
+      - uses: actions/setup-node@v6
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      - run: npm run build
+      - run: node scripts/protocol-compat.mjs --deployments $KERNEL_DEPLOYMENTS
+        env:
+          KERNEL_DEPLOYMENTS: ${{ vars.KERNEL_DEPLOYMENTS }}
 
   # The same relay checks against the Node relay and the Durable Object relay
   # Build durable-runtime master with this PR's packages so changes that either
