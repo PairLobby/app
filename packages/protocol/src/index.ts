@@ -8,6 +8,7 @@ export * from './files.js';
 export * from './handover.js';
 export * from './http.js';
 export * from './ids.js';
+export * from './kernel.js';
 export * from './names.js';
 export * from './limits.js';
 export * from './permissions.js';

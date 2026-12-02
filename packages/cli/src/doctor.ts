@@ -4,7 +4,7 @@
 
 import {PairLobbyClient} from '@pairlobby/client';
 import type {LocalStore} from '@pairlobby/client';
-import {formatFileSize} from '@pairlobby/protocol';
+import {KERNEL_VERSION, formatFileSize, kernelLag} from '@pairlobby/protocol';
 import type {RelayFeature, RelayLimits, ServerDescription} from '@pairlobby/protocol';
 
 import {UsageError} from './context.js';
@@ -61,6 +61,24 @@ function limitsLine(limits: RelayLimits): string {
     return LIMIT_LABELS.filter(([key]) => limits[key] !== undefined).map(([key, label, bytes]) => `${label} ${bytes ? formatFileSize(limits[key]!) : limits[key]!.toLocaleString('en-US')}`).join(', ');
 }
 
+/** The relay's kernel next to this CLI's; PROTOCOL-COMPAT.md promises one minor either way. */
+export function kernelLine(kernel: string | undefined): string {
+    if (kernel === undefined) {
+        return `not reported (this CLI ${KERNEL_VERSION}); an older relay`;
+    }
+    const lag = kernelLag(KERNEL_VERSION, kernel);
+    if (lag === undefined) {
+        return `${kernel}, this CLI ${KERNEL_VERSION}: not compatible`;
+    }
+    if (lag > 1) {
+        return `${kernel}, ${lag} minors behind this CLI (${KERNEL_VERSION}); update the relay`;
+    }
+    if (lag < -1) {
+        return `${kernel}, ${-lag} minors ahead of this CLI (${KERNEL_VERSION}); update pairlobby`;
+    }
+    return `${kernel} (this CLI ${KERNEL_VERSION})`;
+}
+
 export async function doctorCommand(store: LocalStore, relay: string, asJson: boolean): Promise<number> {
     const report = await doctorReport(store, relay);
     if (asJson) {
@@ -77,6 +95,7 @@ export async function doctorCommand(store: LocalStore, relay: string, asJson: bo
         out('Description     none: an older relay, or one that does not describe itself');
     } else {
         out(`Relay version   ${described.version ?? 'not reported'}${described.protocol ? ` (protocol ${described.protocol})` : ''}`);
+        out(`Kernel          ${kernelLine(described.kernel)}`);
         const transport = described.transport;
         out(`Transport       ${transport ? `${transport.live}${transport.maxWaitMs ? ` (holds reads up to ${transport.maxWaitMs / 1000} s)` : ''}` : 'not reported'}`);
         out(`Features        ${described.features?.length ? described.features.join(', ') : 'none reported'}`);

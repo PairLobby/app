@@ -6,8 +6,9 @@ import {afterAll, beforeAll, beforeEach, expect, test, vi} from 'vitest';
 import {LocalStore, PairLobbyClient} from '@pairlobby/client';
 import {startServer} from '@pairlobby/local-server';
 import type {RunningServer} from '@pairlobby/local-server';
+import {KERNEL_VERSION} from '@pairlobby/protocol';
 
-import {doctorCommand, doctorReport, requireRelayFeature} from '../src/doctor.js';
+import {doctorCommand, doctorReport, kernelLine, requireRelayFeature} from '../src/doctor.js';
 
 let directory: string;
 let relay: RunningServer;
@@ -43,9 +44,18 @@ test('test_doctor_reports_what_the_relay_describes', async () => {
     vi.restoreAllMocks();
     const text = lines.join('');
     expect(text).toContain('Relay version   9.9.9 (protocol 1)');
+    expect(text).toContain(`Kernel          ${KERNEL_VERSION} (this CLI ${KERNEL_VERSION})`);
     expect(text).toContain('Transport       long-poll (holds reads up to 25 s)');
     expect(text).toContain('Receipts        an event per message and reader, and a watermark per participant');
     expect(text).toMatch(/New rooms\s+participants 32, message 32 KB/);
+});
+
+test('test_doctor_compares_the_relay_kernel_with_its_own', () => {
+    const [major, minor] = KERNEL_VERSION.split('.').map(Number) as [number, number];
+    expect(kernelLine(undefined)).toContain('not reported');
+    expect(kernelLine(`${major}.${minor + 3}`)).toContain('3 minors ahead of this CLI');
+    expect(kernelLine(`${major + 1}.0`)).toContain('not compatible');
+    expect(kernelLine(`${major}.${minor + 1}`)).toBe(`${major}.${minor + 1} (this CLI ${KERNEL_VERSION})`);
 });
 
 test('test_doctor_says_when_the_relay_cannot_be_reached', async () => {
