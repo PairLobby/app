@@ -1,6 +1,6 @@
 import type {Mutation} from '@pairlobby/room-core';
 import type {FileRecord} from '@pairlobby/protocol';
-import type {CommittedChange} from '@pairlobby/server-core';
+import type {CommittedChange, ObjectStore} from '@pairlobby/server-core';
 
 export type SqlValue = string | number | bigint | null | Uint8Array | ArrayBuffer;
 export type SqlRow = Record<string, unknown>;
@@ -26,4 +26,6 @@ export type SqliteStoreOptions = {
     beforeFileReservation?: (file: FileRecord) => void;
     /** A delivery hint after the transaction succeeds; the durable transcript and revision remain authoritative. */
     afterCommit?: (change: CommittedChange) => void;
+    /** File bytes go here instead of SQLite; records and quota stay in the transaction. Files stored before stay readable. */
+    objects?: ObjectStore;
 };

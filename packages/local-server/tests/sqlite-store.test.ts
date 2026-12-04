@@ -6,7 +6,7 @@ import {mkdtempSync, rmSync} from 'node:fs';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 
-import {runFileContract, runRedemptionContract, runRoomContract} from '@pairlobby/fixtures';
+import {MemoryObjectStore, runFileContract, runRedemptionContract, runRoomContract} from '@pairlobby/fixtures';
 import {afterAll} from 'vitest';
 
 import {SqliteRoomStore} from '../src/sqlite-store.js';
@@ -53,3 +53,9 @@ test('migration restores every retained unanswered request without inventing rec
     }
 });
 runFileContract('file store / sqlite store', makeStore);
+
+// The same contract with file bytes in an object store instead of SQLite.
+runFileContract('file store / sqlite store with objects', () => {
+    counter += 1;
+    return new SqliteRoomStore(join(directory, `room-${counter}.sqlite`), {objects: new MemoryObjectStore()});
+});

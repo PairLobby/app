@@ -11,7 +11,7 @@ import {Readable} from 'node:stream';
 import {pipeline} from 'node:stream/promises';
 
 import {ChangeNotifier, NotifyingStore, RoomService, createAdmission, createRelay, memoryRateLimiter, queueExecutor, timerScheduler} from '@pairlobby/server-core';
-import type {AdmissionLimits, DiscoveryDocument, Relay, RelayAccount, RelayMember, RequestContext} from '@pairlobby/server-core';
+import type {AdmissionLimits, DiscoveryDocument, ObjectStore, Relay, RelayAccount, RelayMember, RequestContext} from '@pairlobby/server-core';
 import {ABSOLUTE_MAX_FILE_BYTES, DEFAULT_ROOM_POLICY, ProtocolError} from '@pairlobby/protocol';
 import type {ReceiptMode, RoomPolicy} from '@pairlobby/protocol';
 
@@ -80,7 +80,12 @@ export interface ServeOptions {
     metricsToken?: string;
     /** Copies the database while it runs and once more on close; on a disk with no database, the newest copy is restored first unless `restore` is false. */
     backup?: BackupScheduleOptions & {restore?: boolean};
+    /** Keeps attached files' bytes in an object store; the database keeps their records. */
+    fileObjects?: FileObjectsOptions;
 }
+
+/** `sweepMs` is how often objects of removed files and abandoned uploads are deleted. */
+export type FileObjectsOptions = {objects: ObjectStore; sweepMs?: number; log?: (line: string) => void};
 
 export interface RunningServer {
     url: string;
@@ -127,6 +132,7 @@ function discoveryDocument(settings: RelayDiscovery, publicUrl: string | undefin
 
 /** How often the relay deletes listings whose room or agent is gone; readers skip them already. */
 const DIRECTORY_SWEEP_MS = 60 * 60_000;
+const OBJECT_SWEEP_MS = 10 * 60_000;
 
 /** The port a relay listens on unless told otherwise, and the one other devices try when searching a tailnet. */
 export const DEFAULT_PORT = 8790;
@@ -144,7 +150,7 @@ export async function startServer(options: ServeOptions): Promise<RunningServer>
 function listen(options: ServeOptions, restore: RestoreResult | undefined): Promise<RunningServer> {
     const host = options.host ?? '127.0.0.1';
     const port = options.port ?? DEFAULT_PORT;
-    const store = new SqliteRoomStore(options.dataFile);
+    const store = new SqliteRoomStore(options.dataFile, options.fileObjects ? {objects: options.fileObjects.objects} : {});
     // Every write goes through this one process, so it can wake the reads waiting on a room.
     const changes = new ChangeNotifier();
     const service = new RoomService(new NotifyingStore(store, changes), undefined, undefined, {...DEFAULT_ROOM_POLICY, ...options.roomLimits}, {...(options.receiptMode ? {receiptMode: options.receiptMode} : {}), memberDefault: store.directory.memberDefault});
@@ -205,6 +211,17 @@ function listen(options: ServeOptions, restore: RestoreResult | undefined): Prom
     void relay.tick('auto-close');
     const sweep = members ? setInterval(() => void relay.tick('directory-sweep').catch(() => {}), DIRECTORY_SWEEP_MS) : undefined;
     sweep?.unref();
+    const fileObjects = options.fileObjects;
+    const sweepObjects = () => void store.sweepObjects().then((result) => {
+        if (result.failed) {
+            fileObjects?.log?.(JSON.stringify({level: 'warn', event: 'object-sweep', deleted: result.deleted, failed: result.failed, error: result.error}));
+        }
+    }, () => {});
+    const objectSweep = fileObjects ? setInterval(sweepObjects, fileObjects.sweepMs ?? OBJECT_SWEEP_MS) : undefined;
+    objectSweep?.unref();
+    if (fileObjects) {
+        sweepObjects();
+    }
 
     const health = JSON.stringify({service: 'pairlobby-relay', ready: true, ...(options.version ? {version: options.version} : {})});
     const metrics = new RelayMetrics();
@@ -283,6 +300,7 @@ function listen(options: ServeOptions, restore: RestoreResult | undefined): Prom
                     draining = true;
                     members?.stop();
                     clearInterval(sweep);
+                    clearInterval(objectSweep);
                     scheduler.stop();
                     changes.close();
                     stopAdvertising();

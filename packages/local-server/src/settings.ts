@@ -14,7 +14,7 @@ import type {RequestLogMode} from './request-log.js';
 export {RelaySettingsError} from '@pairlobby/server-core';
 export type {RoomLimits} from '@pairlobby/server-core';
 
-export type RelayFlags = {host?: string; port?: string; publicUrl?: string; trustedProxyHeader?: string; requestLog?: string; backup?: string; noRestore?: boolean; proxyIsAccessGate?: boolean};
+export type RelayFlags = {host?: string; port?: string; publicUrl?: string; trustedProxyHeader?: string; requestLog?: string; backup?: string; noRestore?: boolean; proxyIsAccessGate?: boolean; files?: string};
 
 export type RelayEnvironment = Record<string, string | undefined>;
 
@@ -43,6 +43,8 @@ export type RelaySettings = {
     /** How plain receipts are kept; unset keeps the relay's default, `both`. */
     receiptMode?: ReceiptMode;
     backup?: RelayBackupSettings;
+    /** Where attached files' bytes go instead of the database. */
+    files?: RelayFilesSettings;
     /** What `GET /.well-known/pairlobby.json` says, and whether the relay offers token-mode login. */
     discovery: RelayDiscovery;
 };
@@ -53,6 +55,9 @@ export type RelayDiscovery = {loginMode: 'token' | 'none'; name?: string; loginH
 /** Where and how often to copy the database. */
 export type RelayBackupSettings = {location: BackupLocation; intervalMs: number; keep: number; restore: boolean};
 
+/** An S3 or R2 bucket for file bytes; records and quotas stay in the database. */
+export type RelayFilesSettings = {bucket: string; prefix: string; endpoint?: string};
+
 export type BackupLocation = {kind: 'folder'; path: string} | {kind: 's3'; bucket: string; prefix: string};
 
 type Source = {flag?: string; variable: string};
@@ -60,7 +65,7 @@ type Source = {flag?: string; variable: string};
 const DISCOVERY_VARIABLES = ['PAIRLOBBY_DISCOVERY_NAME', 'PAIRLOBBY_LOGIN_MODE', 'PAIRLOBBY_LOGIN_HELP', 'PAIRLOBBY_SUPPORT_URL', 'PAIRLOBBY_MEMBERS_FILE', 'PAIRLOBBY_TEAM_TOKEN_LOGIN'];
 
 /** Every variable `serve` reads, for help text and documentation. */
-export const RELAY_VARIABLES = ['PAIRLOBBY_HOST', 'PAIRLOBBY_PORT', 'PAIRLOBBY_DATA_DIR', 'PAIRLOBBY_PUBLIC_URL', 'PAIRLOBBY_TRUSTED_PROXY_HEADER', 'PAIRLOBBY_PROXY_IS_ACCESS_GATE', 'PAIRLOBBY_ALLOWED_HOSTS', 'PAIRLOBBY_CREATE_TOKEN', 'PAIRLOBBY_CREATE_TOKEN_FILE', 'PAIRLOBBY_REQUEST_LOG', 'PAIRLOBBY_SLOW_REQUEST_MS', 'PAIRLOBBY_METRICS_TOKEN', 'PAIRLOBBY_METRICS_TOKEN_FILE', 'PAIRLOBBY_RECEIPT_MODE', 'PAIRLOBBY_BACKUP', 'PAIRLOBBY_BACKUP_INTERVAL', 'PAIRLOBBY_BACKUP_KEEP', 'PAIRLOBBY_BACKUP_S3_ENDPOINT', 'PAIRLOBBY_NO_RESTORE', ...DISCOVERY_VARIABLES, ...Object.values(LIMIT_VARIABLES), ...ROOM_LIMIT_VARIABLES.map(({variable}) => variable)];
+export const RELAY_VARIABLES = ['PAIRLOBBY_HOST', 'PAIRLOBBY_PORT', 'PAIRLOBBY_DATA_DIR', 'PAIRLOBBY_PUBLIC_URL', 'PAIRLOBBY_TRUSTED_PROXY_HEADER', 'PAIRLOBBY_PROXY_IS_ACCESS_GATE', 'PAIRLOBBY_ALLOWED_HOSTS', 'PAIRLOBBY_CREATE_TOKEN', 'PAIRLOBBY_CREATE_TOKEN_FILE', 'PAIRLOBBY_REQUEST_LOG', 'PAIRLOBBY_SLOW_REQUEST_MS', 'PAIRLOBBY_METRICS_TOKEN', 'PAIRLOBBY_METRICS_TOKEN_FILE', 'PAIRLOBBY_RECEIPT_MODE', 'PAIRLOBBY_BACKUP', 'PAIRLOBBY_BACKUP_INTERVAL', 'PAIRLOBBY_BACKUP_KEEP', 'PAIRLOBBY_BACKUP_S3_ENDPOINT', 'PAIRLOBBY_NO_RESTORE', 'PAIRLOBBY_FILES', 'PAIRLOBBY_FILES_S3_ENDPOINT', ...DISCOVERY_VARIABLES, ...Object.values(LIMIT_VARIABLES), ...ROOM_LIMIT_VARIABLES.map(({variable}) => variable)];
 
 function described({flag, variable}: Source): string {
     return flag ? `--${flag} (${variable})` : variable;
@@ -135,6 +140,7 @@ export function relaySettings(flags: RelayFlags, environment: RelayEnvironment):
     const metricsToken = secretSetting(environment, 'PAIRLOBBY_METRICS_TOKEN', 'metrics token');
     const slowRequest = environment['PAIRLOBBY_SLOW_REQUEST_MS']?.trim() || undefined;
     const backup = backupSettings(flags, environment);
+    const files = filesSettings(flags, environment);
     const membersFile = environment['PAIRLOBBY_MEMBERS_FILE']?.trim() || undefined;
     const discovery = discoverySettings(environment, token !== undefined, membersFile !== undefined);
     const teamTokenLogin = environment['PAIRLOBBY_TEAM_TOKEN_LOGIN']?.trim().toLowerCase() || undefined;
@@ -170,6 +176,7 @@ export function relaySettings(flags: RelayFlags, environment: RelayEnvironment):
         ...(metricsToken ? {metricsToken} : {}),
         ...(receiptMode ? {receiptMode: receiptMode as ReceiptMode} : {}),
         ...(backup ? {backup} : {}),
+        ...(files ? {files} : {}),
         discovery
     };
 }
@@ -213,6 +220,25 @@ function discoverySettings(environment: RelayEnvironment, hasCreateToken: boolea
         ...(help ? {loginHelp: plainText(help, 'PAIRLOBBY_LOGIN_HELP', 300)} : {}),
         ...(support ? {supportUrl: support} : {})
     };
+}
+
+function filesSettings(flags: RelayFlags, environment: RelayEnvironment): RelayFilesSettings | undefined {
+    const url = pick(flags.files, environment, 'PAIRLOBBY_FILES');
+    const endpoint = environment['PAIRLOBBY_FILES_S3_ENDPOINT']?.trim();
+    if (endpoint && !/^https?:\/\/[^/]+\/?$/.test(endpoint)) {
+        throw new RelaySettingsError(`PAIRLOBBY_FILES_S3_ENDPOINT must be an http(s) origin such as https://<account>.r2.cloudflarestorage.com, not "${endpoint}"`);
+    }
+    if (!url) {
+        if (endpoint) {
+            throw new RelaySettingsError('PAIRLOBBY_FILES_S3_ENDPOINT needs a bucket: set --files (PAIRLOBBY_FILES) to s3://bucket/prefix');
+        }
+        return undefined;
+    }
+    const location = parseBackupLocation(url);
+    if (location?.kind !== 's3') {
+        throw new RelaySettingsError(`${described({flag: 'files', variable: 'PAIRLOBBY_FILES'})} must be s3://bucket/prefix, not "${url}"`);
+    }
+    return {bucket: location.bucket, prefix: location.prefix, ...(endpoint ? {endpoint} : {})};
 }
 
 function backupSettings(flags: RelayFlags, environment: RelayEnvironment): RelayBackupSettings | undefined {

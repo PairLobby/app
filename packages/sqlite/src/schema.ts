@@ -2,7 +2,7 @@
 //! indexed, so a protocol field added later is an additive change rather than a
 //! migration of every row.
 
-export const SCHEMA_VERSION = 3;
+export const SCHEMA_VERSION = 4;
 
 export const SCHEMA = `
 CREATE TABLE IF NOT EXISTS meta (
@@ -106,6 +106,21 @@ CREATE TABLE IF NOT EXISTS file_chunks (
     idx     INTEGER NOT NULL,
     bytes   BLOB NOT NULL,
     PRIMARY KEY (file_id, idx)
+) STRICT;
+
+-- With an object store, a file's bytes are objects; these rows say which, in order.
+CREATE TABLE IF NOT EXISTS file_objects (
+    file_id    TEXT NOT NULL,
+    idx        INTEGER NOT NULL,
+    object_key TEXT NOT NULL,
+    size       INTEGER NOT NULL,
+    PRIMARY KEY (file_id, idx)
+) STRICT;
+
+-- Objects to delete once \`after\` has passed: removed files at once, unconfirmed uploads after a grace period.
+CREATE TABLE IF NOT EXISTS object_garbage (
+    object_key TEXT PRIMARY KEY,
+    after      INTEGER NOT NULL
 ) STRICT;
 
 CREATE INDEX IF NOT EXISTS events_message_id ON events(room_id,json_extract(body,'$.eventId'));
