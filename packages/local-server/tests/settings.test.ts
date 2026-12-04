@@ -129,6 +129,15 @@ describe('relay settings', () => {
         expect(() => relaySettings({}, {PAIRLOBBY_BACKUP: '/srv/copies', PAIRLOBBY_NO_RESTORE: 'yes'})).toThrow('must be 1 or 0');
     });
 
+    test('test_file_bytes_go_to_a_bucket_only_when_one_is_named', () => {
+        expect(relaySettings({}, {PAIRLOBBY_FILES: 's3://team-files/pairlobby'}).files).toEqual({bucket: 'team-files', prefix: 'pairlobby/'});
+        expect(relaySettings({files: 's3://flag-wins'}, {PAIRLOBBY_FILES: 's3://ignored', PAIRLOBBY_FILES_S3_ENDPOINT: 'https://r2.example.com'}).files).toEqual({bucket: 'flag-wins', prefix: '', endpoint: 'https://r2.example.com'});
+        expect(relaySettings({}, {}).files).toBeUndefined();
+        expect(() => relaySettings({}, {PAIRLOBBY_FILES: '/srv/files'})).toThrow('--files (PAIRLOBBY_FILES) must be s3://bucket/prefix');
+        expect(() => relaySettings({}, {PAIRLOBBY_FILES_S3_ENDPOINT: 'https://r2.example.com'})).toThrow('needs a bucket');
+        expect(() => relaySettings({}, {PAIRLOBBY_FILES: 's3://team-files', PAIRLOBBY_FILES_S3_ENDPOINT: 'r2.example.com'})).toThrow('must be an http(s) origin');
+    });
+
     test('test_s3_urls_and_absolute_folders_are_accepted_and_nothing_else', () => {
         expect(parseBackupLocation('s3://team-relay/pairlobby/prod/')).toEqual({kind: 's3', bucket: 'team-relay', prefix: 'pairlobby/prod/'});
         expect(parseBackupLocation('s3://team-relay')).toEqual({kind: 's3', bucket: 'team-relay', prefix: ''});

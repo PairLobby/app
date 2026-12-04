@@ -34,6 +34,8 @@ Settings (a flag wins over its variable)
                            PAIRLOBBY_METRICS_TOKEN(_FILE) serve GET /metrics to callers sending this token
   --backup <place>         PAIRLOBBY_BACKUP               s3://bucket/prefix or an absolute folder
   --no-restore             PAIRLOBBY_NO_RESTORE=1         start empty on an empty disk
+  --files <bucket>         PAIRLOBBY_FILES                s3://bucket/prefix for file bytes instead of the database
+                           PAIRLOBBY_FILES_S3_ENDPOINT    an S3-compatible endpoint such as R2
                            PAIRLOBBY_CREATE_TOKEN(_FILE)  token needed to create rooms
                            PAIRLOBBY_MEMBERS_FILE         personal tokens, one JSON line per person;
                                                           reread on change and on SIGHUP
@@ -87,7 +89,7 @@ async function serve(flags: RelayFlags, dataDir: string | undefined): Promise<nu
     if (!dataDir) {
         throw new RelaySettingsError('set --data-dir (PAIRLOBBY_DATA_DIR) to where the rooms should live, such as a mounted volume');
     }
-    const {DEFAULT_PORT, backupTarget, startServer} = await import('./index.js');
+    const {DEFAULT_PORT, backupTarget, fileObjects, startServer} = await import('./index.js');
     const writeLine = (line: string) => process.stdout.write(`${line}\n`);
     const backup = settings.backup ? {target: backupTarget(settings.backup.location), intervalMs: settings.backup.intervalMs, keep: settings.backup.keep, restore: settings.backup.restore, log: writeLine} : undefined;
     const host = settings.host ?? '127.0.0.1';
@@ -109,9 +111,10 @@ async function serve(flags: RelayFlags, dataDir: string | undefined): Promise<nu
         ...(settings.requestLog ? {requestLog: {mode: settings.requestLog, write: writeLine, ...(settings.slowRequestMs ? {slowMs: settings.slowRequestMs} : {})}} : {}),
         ...(settings.metricsToken ? {metricsToken: settings.metricsToken} : {}),
         ...(settings.receiptMode ? {receiptMode: settings.receiptMode} : {}),
-        ...(backup ? {backup} : {})
+        ...(backup ? {backup} : {}),
+        ...(settings.files ? {fileObjects: {objects: fileObjects(settings.files), log: writeLine}} : {})
     });
-    log({level: 'info', event: 'start', version: version(), url: running.url, listening: `${running.host}:${running.port}`, dataFile: running.dataFile, createToken: Boolean(settings.createToken), members: Boolean(settings.membersFile), loginMode: settings.discovery.loginMode, backup: backup?.target.description ?? null, restore: running.restore?.outcome ?? null});
+    log({level: 'info', event: 'start', version: version(), url: running.url, listening: `${running.host}:${running.port}`, dataFile: running.dataFile, createToken: Boolean(settings.createToken), members: Boolean(settings.membersFile), loginMode: settings.discovery.loginMode, backup: backup?.target.description ?? null, files: settings.files ? `s3://${settings.files.bucket}/${settings.files.prefix}` : null, restore: running.restore?.outcome ?? null});
     if (!settings.createToken && !['127.0.0.1', '::1', 'localhost'].includes(host)) {
         log({level: 'warn', event: 'open-creation', message: 'anyone who can reach this relay can create rooms; set PAIRLOBBY_CREATE_TOKEN to require a token'});
     }
@@ -145,6 +148,7 @@ async function main(argv: string[]): Promise<number> {
             'request-log': {type: 'string'},
             backup: {type: 'string'},
             'no-restore': {type: 'boolean'},
+            files: {type: 'string'},
             'proxy-is-access-gate': {type: 'boolean'},
         },
     });
@@ -174,6 +178,7 @@ async function main(argv: string[]): Promise<number> {
         ...(values['request-log'] !== undefined ? {requestLog: values['request-log']} : {}),
         ...(values.backup !== undefined ? {backup: values.backup} : {}),
         ...(values['no-restore'] ? {noRestore: true} : {}),
+        ...(values.files !== undefined ? {files: values.files} : {}),
         ...(values['proxy-is-access-gate'] ? {proxyIsAccessGate: true} : {}),
     };
     return serve(flags, values['data-dir'] ?? (process.env['PAIRLOBBY_DATA_DIR']?.trim() || undefined));

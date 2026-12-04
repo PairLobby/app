@@ -7,7 +7,7 @@ import type {CommittedChange, DirectoryStore, EventPage, FileStore, IdempotencyR
 
 import {SCHEMA, SCHEMA_VERSION} from './schema.js';
 import {REQUEST_BACKFILL_SQL} from './request-backfill.js';
-import type {SqlDatabase, SqlTransaction, SqliteStoreOptions} from './driver.js';
+import type {SqlDatabase, SqlTransaction, SqlValue, SqliteStoreOptions} from './driver.js';
 
 type IdempotencyKey = {key: string; requestDigest: string} | null;
 
@@ -18,6 +18,11 @@ interface BodyRow {
 type UploadRecord = FileRecord & {uploading: true; uploadedBytes: number; chunks: number};
 type RequestRow = {event_id: string; seq: number; received_at: number | null; response_event_id: string | null; requires_reply: number; body: string};
 export type TransferredRoom = {roomId: string; events: number; files: number};
+export type ObjectSweep = {deleted: number; failed: number; error?: string};
+type ObjectRow = {object_key: string; size: number};
+
+/** How long an upload's object may wait for its record before a sweep treats it as abandoned. */
+export const OBJECT_UPLOAD_GRACE_MS = 60 * 60 * 1000;
 
 /** SQLite implementation shared by Node and Durable Objects; all platform APIs stay in their drivers. */
 export const VISIBLE_EVENT_SQL = 'seq >= (SELECT earliest_seq FROM rooms WHERE rooms.room_id = events.room_id)';
@@ -59,30 +64,51 @@ export class SqliteStore implements RoomStore {
                     throw new ProtocolError('turn_conflict', 'the file changed; retry');
                 }
             }),
-            remove: async (roomId, fileId, expectedStateRevision) => this.transaction(() => {
+            remove: async (roomId, fileId, expectedStateRevision) => this.swept(this.transaction(() => {
                 this.assertNotMoving(roomId);
                 this.bumpRoom(roomId, expectedStateRevision);
+                this.forgetObjects('SELECT file_id FROM files WHERE room_id=? AND file_id=?', roomId, fileId);
                 this.db.prepare('DELETE FROM file_chunks WHERE file_id IN (SELECT file_id FROM files WHERE room_id=? AND file_id=?)').run(roomId, fileId);
                 this.db.prepare('DELETE FROM files WHERE room_id=? AND file_id=?').run(roomId, fileId);
-            }),
+            })),
             due: async (now, limit) => (this.db.prepare("SELECT body FROM files WHERE json_extract(body,'$.retention.mode')='temporary' AND json_extract(body,'$.retention.expiresAt')<=? ORDER BY json_extract(body,'$.retention.expiresAt'),file_id LIMIT ?").all(now, limit) as unknown as BodyRow[]).map((row) => JSON.parse(row.body) as FileRecord),
             nextExpiryAt: async () => (this.db.prepare("SELECT min(json_extract(body,'$.retention.expiresAt')) AS at FROM files WHERE json_extract(body,'$.retention.mode')='temporary'").get() as {at: number | null}).at
         },
-        putFile: async (file, bytes, limitBytes, expectedStateRevision) => this.transaction(() => {
-            this.assertNotMoving(file.roomId);
-            const held = this.db.prepare('SELECT coalesce(sum(size), 0) AS total FROM files WHERE room_id = ?').get(file.roomId) as {total: number};
-            if (Number(held.total) + file.size > limitBytes) {
+        putFile: async (file, bytes, limitBytes, expectedStateRevision) => {
+            const reserve = () => {
+                this.assertNotMoving(file.roomId);
+                if (this.heldBytes(file.roomId) + file.size > limitBytes) {
+                    return false;
+                }
+                this.bumpRoom(file.roomId, expectedStateRevision);
+                this.options.beforeFileReservation?.(file);
+                this.db.prepare('INSERT INTO files (file_id, room_id, size, created_at, event_id, body) VALUES (?, ?, ?, ?, ?, ?)').run(file.fileId, file.roomId, file.size, file.createdAt, file.eventId, JSON.stringify(file));
+                return true;
+            };
+            if (!this.options.objects) {
+                return this.transaction(() => {
+                    if (!reserve()) {
+                        return false;
+                    }
+                    const insert = this.db.prepare('INSERT INTO file_chunks (file_id, idx, bytes) VALUES (?, ?, ?)');
+                    for (let offset = 0, index = 0; offset < bytes.byteLength; offset += FILE_CHUNK_BYTES, index++) {
+                        insert.run(file.fileId, index, bytes.subarray(offset, offset + FILE_CHUNK_BYTES));
+                    }
+                    return true;
+                });
+            }
+            // Refuse before uploading when the room is already full; the transaction checks again.
+            if (this.heldBytes(file.roomId) + file.size > limitBytes) {
                 return false;
             }
-            this.bumpRoom(file.roomId, expectedStateRevision);
-            this.options.beforeFileReservation?.(file);
-            this.db.prepare('INSERT INTO files (file_id, room_id, size, created_at, event_id, body) VALUES (?, ?, ?, ?, ?, ?)').run(file.fileId, file.roomId, file.size, file.createdAt, file.eventId, JSON.stringify(file));
-            const insert = this.db.prepare('INSERT INTO file_chunks (file_id, idx, bytes) VALUES (?, ?, ?)');
-            for (let offset = 0, index = 0; offset < bytes.byteLength; offset += FILE_CHUNK_BYTES, index++) {
-                insert.run(file.fileId, index, bytes.subarray(offset, offset + FILE_CHUNK_BYTES));
-            }
-            return true;
-        }),
+            return this.withObject(file.roomId, file.fileId, 0, bytes, (key) => {
+                if (!reserve()) {
+                    return false;
+                }
+                this.db.prepare('INSERT INTO file_objects (file_id, idx, object_key, size) VALUES (?, ?, ?, ?)').run(file.fileId, 0, key, bytes.byteLength);
+                return true;
+            });
+        },
         file: async (roomId, fileId) => {
             const row = this.db.prepare(`SELECT body FROM files WHERE room_id = ? AND file_id = ? AND coalesce(json_extract(body,'$.uploading'),0)=0 AND ${VISIBLE_FILE_SQL}`).get(roomId, fileId) as BodyRow | undefined;
             return row ? (JSON.parse(row.body) as FileRecord) : null;
@@ -91,6 +117,10 @@ export class SqliteStore implements RoomStore {
             const file = this.db.prepare(`SELECT size FROM files WHERE room_id = ? AND file_id = ? AND coalesce(json_extract(body,'$.uploading'),0)=0 AND ${VISIBLE_FILE_SQL}`).get(roomId, fileId) as {size: number} | undefined;
             if (!file) {
                 return null;
+            }
+            const objects = this.objectRows(fileId);
+            if (objects.length) {
+                return this.objectBytes(objects, Number(file.size));
             }
             const bytes = new Uint8Array(Number(file.size));
             let offset = 0;
@@ -102,13 +132,14 @@ export class SqliteStore implements RoomStore {
         },
         attachedFiles: async (roomId) => (this.db.prepare(`SELECT body FROM files WHERE room_id = ? AND event_id IS NOT NULL AND ${VISIBLE_FILE_SQL} ORDER BY created_at, file_id`).all(roomId) as unknown as BodyRow[]).map((row) => JSON.parse(row.body) as FileRecord),
         usedBytes: async (roomId) => Number((this.db.prepare(`SELECT coalesce(sum(size), 0) AS total FROM files WHERE room_id = ? AND ${VISIBLE_FILE_SQL}`).get(roomId) as {total: number}).total),
-        deleteUnattachedFiles: async (roomId, before) => this.transaction(() => {
+        deleteUnattachedFiles: async (roomId, before) => this.swept(this.transaction(() => {
+            this.forgetObjects('SELECT file_id FROM files WHERE room_id = ? AND event_id IS NULL AND created_at < ?', roomId, before);
             this.db.prepare('DELETE FROM file_chunks WHERE file_id IN (SELECT file_id FROM files WHERE room_id = ? AND event_id IS NULL AND created_at < ?)').run(roomId, before);
             const result = this.db.prepare('DELETE FROM files WHERE room_id = ? AND event_id IS NULL AND created_at < ?').run(roomId, before);
             if (Number(result.changes) > 0) {
                 this.bumpRoom(roomId);
             }
-        }),
+        })),
         createUpload: async (file, limitBytes, expectedStateRevision) => this.transaction(() => {
             this.assertNotMoving(file.roomId);
             const held = this.db.prepare('SELECT coalesce(sum(size),0) AS total FROM files WHERE room_id=?').get(file.roomId) as {total: number};
@@ -121,15 +152,23 @@ export class SqliteStore implements RoomStore {
             this.db.prepare('INSERT INTO files(file_id,room_id,size,created_at,event_id,body) VALUES(?,?,?,?,NULL,?)').run(file.fileId, file.roomId, file.size, file.createdAt, JSON.stringify(pending));
             return true;
         }),
-        writeChunk: async (roomId, fileId, index, bytes) => this.transaction(() => {
-            const row = this.db.prepare('SELECT body FROM files WHERE room_id=? AND file_id=? AND event_id IS NULL').get(roomId, fileId) as BodyRow | undefined;
-            const file = row ? JSON.parse(row.body) as UploadRecord : null;
-            if (!file?.uploading || file.chunks !== index || bytes.byteLength > FILE_CHUNK_BYTES || file.uploadedBytes + bytes.byteLength > file.size) {
-                throw new ProtocolError('invalid_request', 'the upload is no longer available or its chunks are out of order');
+        writeChunk: async (roomId, fileId, index, bytes) => {
+            const advance = (file: UploadRecord) => this.db.prepare('UPDATE files SET body=? WHERE file_id=?').run(JSON.stringify({...file, chunks: index + 1, uploadedBytes: file.uploadedBytes + bytes.byteLength}), fileId);
+            if (!this.options.objects) {
+                return this.transaction(() => {
+                    const file = this.pendingUpload(roomId, fileId, index, bytes);
+                    this.db.prepare('INSERT INTO file_chunks(file_id,idx,bytes) VALUES(?,?,?)').run(fileId, index, bytes);
+                    advance(file);
+                });
             }
-            this.db.prepare('INSERT INTO file_chunks(file_id,idx,bytes) VALUES(?,?,?)').run(fileId, index, bytes);
-            this.db.prepare('UPDATE files SET body=? WHERE file_id=?').run(JSON.stringify({...file, chunks: index + 1, uploadedBytes: file.uploadedBytes + bytes.byteLength}), fileId);
-        }),
+            this.pendingUpload(roomId, fileId, index, bytes);
+            await this.withObject(roomId, fileId, index, bytes, (key) => {
+                // Checked again: another writer may have sent this chunk while the object uploaded.
+                const file = this.pendingUpload(roomId, fileId, index, bytes);
+                this.db.prepare('INSERT INTO file_objects (file_id, idx, object_key, size) VALUES (?, ?, ?, ?)').run(fileId, index, key, bytes.byteLength);
+                advance(file);
+            });
+        },
         completeUpload: async (file, expectedStateRevision) => this.transaction(() => {
             const row = this.db.prepare('SELECT body FROM files WHERE room_id=? AND file_id=? AND event_id IS NULL').get(file.roomId, file.fileId) as BodyRow | undefined;
             const pending = row ? JSON.parse(row.body) as UploadRecord : null;
@@ -139,18 +178,23 @@ export class SqliteStore implements RoomStore {
             this.bumpRoom(file.roomId, expectedStateRevision);
             this.db.prepare('UPDATE files SET body=? WHERE file_id=?').run(JSON.stringify(file), file.fileId);
         }),
-        cancelUpload: async (roomId, fileId) => this.transaction(() => {
+        cancelUpload: async (roomId, fileId) => this.swept(this.transaction(() => {
             const pending = this.db.prepare("SELECT 1 FROM files WHERE room_id=? AND file_id=? AND json_extract(body,'$.uploading')=1").get(roomId, fileId);
             if (pending) {
+                this.forgetObjects('SELECT ?', fileId);
                 this.db.prepare('DELETE FROM file_chunks WHERE file_id=?').run(fileId);
                 this.db.prepare('DELETE FROM files WHERE file_id=?').run(fileId);
                 this.bumpRoom(roomId);
             }
-        }),
+        })),
         fileStream: async (roomId, fileId) => {
             const file = await this.files.file(roomId, fileId);
             if (!file) {
                 return null;
+            }
+            const objects = this.objectRows(fileId);
+            if (objects.length) {
+                return this.objectStream(objects, file.size);
             }
             const db = this.db;
             let index = 0;
@@ -318,6 +362,7 @@ export class SqliteStore implements RoomStore {
                 this.db.prepare('UPDATE files SET event_id = ?, body = ? WHERE file_id = ?').run(file.eventId, JSON.stringify(file), fileId);
             }
             for (const fileId of mutation.removeFiles ?? []) {
+                this.forgetObjects('SELECT file_id FROM files WHERE room_id=? AND file_id=?', mutation.room.roomId, fileId);
                 this.db.prepare('DELETE FROM file_chunks WHERE file_id IN (SELECT file_id FROM files WHERE room_id=? AND file_id=?)').run(mutation.room.roomId, fileId);
                 this.db.prepare('DELETE FROM files WHERE room_id=? AND file_id=?').run(mutation.room.roomId, fileId);
             }
@@ -329,6 +374,9 @@ export class SqliteStore implements RoomStore {
             }
         });
         this.notify({roomId: mutation.room.roomId, stateRevision: (mutation.room.stateRevision ?? 0) + 1, event: mutation.appendEvent});
+        if (mutation.removeFiles?.length) {
+            this.sweepSoon();
+        }
     }
 
     async readEvents(roomId: string, after: number, limit: number, through = Number.MAX_SAFE_INTEGER): Promise<EventPage> {
@@ -560,11 +608,153 @@ export class SqliteStore implements RoomStore {
     /** Physical cleanup. Access was already denied by the lifecycle change. */
     async deleteRoom(roomId: string): Promise<void> {
         this.transaction(() => {
+            this.forgetObjects('SELECT file_id FROM files WHERE room_id = ?', roomId);
             this.db.prepare('DELETE FROM file_chunks WHERE file_id IN (SELECT file_id FROM files WHERE room_id = ?)').run(roomId);
             for (const table of ['files', 'message_requests', 'receipt_ranges', 'events', 'idempotency', 'handovers', 'controls', 'invites', 'participants', 'listings']) {
                 this.db.prepare(`DELETE FROM ${table} WHERE room_id = ?`).run(roomId);
             }
         });
+        this.sweepSoon();
+    }
+
+    /** Deletes objects no file points at any more. One that fails stays listed for the next sweep. */
+    async sweepObjects(now = Date.now(), limit = 200): Promise<ObjectSweep> {
+        const objects = this.options.objects;
+        if (!objects) {
+            return {deleted: 0, failed: 0};
+        }
+        const keys = (this.db.prepare('SELECT object_key FROM object_garbage WHERE after <= ? ORDER BY after LIMIT ?').all(now, limit) as {object_key: string}[]).map((row) => row.object_key);
+        const sweep: ObjectSweep = {deleted: 0, failed: 0};
+        for (const key of keys) {
+            try {
+                await objects.deleteObject(key);
+                this.db.prepare('DELETE FROM object_garbage WHERE object_key = ?').run(key);
+                sweep.deleted++;
+            } catch (error) {
+                sweep.failed++;
+                sweep.error ??= error instanceof Error ? error.message : String(error);
+            }
+        }
+        return sweep;
+    }
+
+    private sweeping: Promise<unknown> | null = null;
+
+    private swept<T>(value: T): T {
+        this.sweepSoon();
+        return value;
+    }
+
+    /** A sweep after a file goes, so its bytes do not wait for the relay's periodic one. */
+    private sweepSoon(): void {
+        if (!this.options.objects || this.sweeping) {
+            return;
+        }
+        this.sweeping = this.sweepObjects().catch(() => undefined).finally(() => {
+            this.sweeping = null;
+        });
+    }
+
+    /** Uploads the bytes under a new key, then commits the record that points at it. The key is listed for deletion until that commit. */
+    private async withObject<T>(roomId: string, fileId: string, index: number, bytes: Uint8Array, commit: (key: string) => T): Promise<T> {
+        const key = `rooms/${roomId}/files/${fileId}/${index}-${crypto.randomUUID()}`;
+        this.db.prepare('INSERT INTO object_garbage (object_key, after) VALUES (?, ?)').run(key, Date.now() + OBJECT_UPLOAD_GRACE_MS);
+        const discard = () => {
+            this.db.prepare('UPDATE object_garbage SET after = 0 WHERE object_key = ?').run(key);
+            this.sweepSoon();
+        };
+        try {
+            await this.options.objects!.putObject(key, bytes);
+            const result = this.transaction(() => {
+                const value = commit(key);
+                if (value !== false) {
+                    this.db.prepare('DELETE FROM object_garbage WHERE object_key = ?').run(key);
+                }
+                return value;
+            });
+            if (result === false) {
+                discard();
+            }
+            return result;
+        } catch (error) {
+            discard();
+            throw error;
+        }
+    }
+
+    /** Lists a file's objects for deletion and drops the rows, inside the caller's transaction. */
+    private forgetObjects(fileIds: string, ...values: SqlValue[]): void {
+        this.db.prepare(`INSERT OR REPLACE INTO object_garbage (object_key, after) SELECT object_key, 0 FROM file_objects WHERE file_id IN (${fileIds})`).run(...values);
+        this.db.prepare(`DELETE FROM file_objects WHERE file_id IN (${fileIds})`).run(...values);
+    }
+
+    private objectRows(fileId: string): ObjectRow[] {
+        return (this.db.prepare('SELECT object_key, size FROM file_objects WHERE file_id = ? ORDER BY idx').all(fileId) as ObjectRow[]).map((row) => ({object_key: row.object_key, size: Number(row.size)}));
+    }
+
+    private objectSource(): NonNullable<SqliteStoreOptions['objects']> {
+        if (!this.options.objects) {
+            throw new ProtocolError('server_unavailable', 'this file is kept in object storage, which this relay is not configured with');
+        }
+        return this.options.objects;
+    }
+
+    private async objectBytes(rows: ObjectRow[], size: number): Promise<Uint8Array> {
+        const objects = this.objectSource();
+        const bytes = new Uint8Array(size);
+        let offset = 0;
+        for (const row of rows) {
+            const part = await objects.getObject(row.object_key);
+            if (!part || part.byteLength !== row.size || offset + part.byteLength > size) {
+                throw new ProtocolError('server_unavailable', 'the stored file is incomplete');
+            }
+            bytes.set(part, offset);
+            offset += part.byteLength;
+        }
+        if (offset !== size) {
+            throw new ProtocolError('server_unavailable', 'the stored file is incomplete');
+        }
+        return bytes;
+    }
+
+    private objectStream(rows: ObjectRow[], size: number): ReadableStream<Uint8Array> {
+        const objects = this.objectSource();
+        let index = 0;
+        let offset = 0;
+        return new ReadableStream<Uint8Array>({
+            async pull(controller) {
+                const row = rows[index++];
+                if (!row) {
+                    if (offset === size) {
+                        controller.close();
+                    } else {
+                        controller.error(new ProtocolError('server_unavailable', 'the stored file is incomplete'));
+                    }
+                    return;
+                }
+                const part = await objects.getObject(row.object_key);
+                if (!part || part.byteLength !== row.size || offset + part.byteLength > size) {
+                    controller.error(new ProtocolError('server_unavailable', 'the stored file is incomplete'));
+                    return;
+                }
+                offset += part.byteLength;
+                controller.enqueue(part);
+            }
+        }, {highWaterMark: 0});
+    }
+
+    private heldBytes(roomId: string): number {
+        return Number((this.db.prepare('SELECT coalesce(sum(size), 0) AS total FROM files WHERE room_id = ?').get(roomId) as {total: number}).total);
+    }
+
+    /** The staged upload this chunk continues; throws when it is gone or the chunk is out of order. */
+    private pendingUpload(roomId: string, fileId: string, index: number, bytes: Uint8Array): UploadRecord {
+        const row = this.db.prepare('SELECT body FROM files WHERE room_id=? AND file_id=? AND event_id IS NULL').get(roomId, fileId) as BodyRow | undefined;
+        const file = row ? JSON.parse(row.body) as UploadRecord : null;
+        if (!file?.uploading || file.chunks !== index || bytes.byteLength > FILE_CHUNK_BYTES || file.uploadedBytes + bytes.byteLength > file.size) {
+            throw new ProtocolError('invalid_request', 'the upload is no longer available or its chunks are out of order');
+        }
+        return file;
     }
 
     async dueAutoCloses(now: number, limit: number): Promise<string[]> {
@@ -687,6 +877,15 @@ export class SqliteStore implements RoomStore {
         const files = this.rows<FileRecord>(`SELECT body FROM files WHERE room_id=? AND event_id IS NOT NULL AND coalesce(json_extract(body,'$.uploading'),0)=0 AND ${VISIBLE_FILE_SQL} ORDER BY created_at, file_id`, roomId);
         for (const file of files) {
             yield {kind: file.retention?.mode === 'temporary' || file.retention?.mode === 'until-received' ? 'file-retention' : 'file', file};
+            const objects = this.objectRows(file.fileId);
+            if (objects.length) {
+                // Sent in the same chunk sizes as SQLite-held bytes, whatever size the objects are.
+                const bytes = await this.objectBytes(objects, file.size);
+                for (let offset = 0, index = 0; offset < bytes.byteLength; offset += FILE_CHUNK_BYTES, index++) {
+                    yield {kind: 'file-chunk', fileId: file.fileId, index, bytes: toBase64(bytes.subarray(offset, offset + FILE_CHUNK_BYTES))};
+                }
+                continue;
+            }
             for (const chunk of this.db.prepare('SELECT idx, bytes FROM file_chunks WHERE file_id=? ORDER BY idx').all(file.fileId) as {idx: number; bytes: Uint8Array | ArrayBuffer}[]) {
                 yield {kind: 'file-chunk', fileId: file.fileId, index: Number(chunk.idx), bytes: toBase64(chunk.bytes instanceof Uint8Array ? chunk.bytes : new Uint8Array(chunk.bytes))};
             }

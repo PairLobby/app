@@ -28,6 +28,30 @@ export interface RoomExecutor {
     idle(): Promise<void>;
 }
 
+/**
+ * Bytes under a key, such as an S3 or R2 bucket. Keys are written once and never overwritten,
+ * so a store keeps its record of which keys are live in its own transaction.
+ */
+export interface ObjectStore {
+    putObject(key: string, body: Uint8Array): Promise<void>;
+    /** Null when there is no such object. */
+    getObject(key: string): Promise<Uint8Array | null>;
+    /** Succeeds when the object is already gone. */
+    deleteObject(key: string): Promise<void>;
+}
+
+/** The same store with every key under `prefix`. */
+export function prefixedObjects(objects: ObjectStore, prefix: string): ObjectStore {
+    if (!prefix) {
+        return objects;
+    }
+    return {
+        putObject: (key, body) => objects.putObject(`${prefix}${key}`, body),
+        getObject: (key) => objects.getObject(`${prefix}${key}`),
+        deleteObject: (key) => objects.deleteObject(`${prefix}${key}`),
+    };
+}
+
 /** Wakes the kernel's `tick` at a time; `null` cancels the wake-up. A later call replaces an earlier one. */
 export interface Scheduler {
     plan(at: number | null): void | Promise<void>;
