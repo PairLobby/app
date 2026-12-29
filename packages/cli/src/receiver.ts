@@ -25,6 +25,7 @@ import type {ManagedDeadlinePolicy, ManagedDeadlineSnapshot} from './managed-dea
 import {ReceiverAttemptJournal, initializeReceiverDatabase, localDeviceId} from './receiver-attempt-journal.js';
 import type {AttemptTerminal, AttemptTerminalKind} from './receiver-attempt-journal.js';
 import {VERSION} from './version.js';
+import {initialReceiverSnapshot} from './receiver-startup.js';
 import {ProviderCooldownStore, ProviderUsageLimited, providerProfileKey, publicProviderLimit, reconcileProviderCooldown} from './provider-limits.js';
 import {providerRetryText} from './request-recovery.js';
 import {ListingHeartbeat} from './shared-listings.js';
@@ -366,7 +367,8 @@ export async function retryProviderNow(store: LocalStore, roomRef: string, sessi
 /** One ordinary process owns the participant; neither timers nor empty reads start a turn. */
 export async function runReceiver(store: LocalStore, roomRef: string, sessionRef: string): Promise<number> {
     const {room, session, credential, client} = select(store, roomRef, sessionRef);
-    const live = new RoomSubscription(client, room.roomId, credential);
+    const startup = new AbortController();
+    let live: RoomSubscription | undefined;
     const location = paths(store, session.sessionId);
     const config = JSON.parse(readFileSync(location.config, 'utf8')) as ReceiverConfiguration;
     let lock: number;
@@ -424,7 +426,8 @@ export async function runReceiver(store: LocalStore, roomRef: string, sessionRef
     const stop = () => {
         stopped = true;
         const closing = runtime?.close();
-        void live.stop();
+        startup.abort();
+        void live?.stop();
         wakeReceiver?.();
         void receipts?.stop();
         return closing;
@@ -549,7 +552,7 @@ export async function runReceiver(store: LocalStore, roomRef: string, sessionRef
         }
     }
 
-    async function execute(request: MessageRequest): Promise<'not_started' | 'provider_wait' | 'finished'> {
+    async function execute(request: MessageRequest, subscription: RoomSubscription): Promise<'not_started' | 'provider_wait' | 'finished'> {
         // Re-read authorization and obligation immediately before dispatch.
         const snapshot = await client.snapshot(room.roomId, credential);
         const member = snapshot.participants.find((participant) => participant.participantId === session.participantId);
@@ -678,10 +681,10 @@ export async function runReceiver(store: LocalStore, roomRef: string, sessionRef
             void (async () => {
                 let cursor = snapshot.latestSeq;
                 while (watching) {
-                    const version = live.version;
-                    const page = await live.read(cursor, 200);
+                    const version = subscription.version;
+                    const page = await subscription.read(cursor, 200);
                     if (!page.events.length) {
-                        await live.wait(version, 30_000, watchAbort.signal);
+                        await subscription.wait(version, 30_000, watchAbort.signal);
                     }
                     if (!watching) {
                         return;
@@ -859,14 +862,24 @@ export async function runReceiver(store: LocalStore, roomRef: string, sessionRef
     }
 
     try {
-        await live.snapshot();
+        status({state: 'starting', detail: 'Connecting to the relay.'});
+        const initial = await initialReceiverSnapshot({
+            serverUrl: room.serverUrl, roomId: room.roomId, credential, signal: startup.signal,
+            reconnecting: () => status({state: 'reconnecting', detail: 'Waiting for the relay. This membership will reconnect automatically.'})
+        });
+        if (stopped || !initial) {
+            status({state: 'stopped', detail: ''});
+            return 0;
+        }
+        live = new RoomSubscription(client, room.roomId, credential, {snapshot: initial});
         receipts = startReceiptMonitor({serverUrl: room.serverUrl, roomId: room.roomId, participantId: session.participantId, credential, subscription: live, cursorPath: join(location.directory, 'receipt-cursor.json'), onError: (message) => {
             status({receiptError: message});
             if (message) {
                 process.stderr.write(`PairLobby receipt retry: ${message}\n`);
             }
         }});
-        status({state: 'available'});
+        const joined = initial.participants.find((person) => person.participantId === session.participantId);
+        status({state: joined?.paused || joined?.muted ? 'paused' : 'available', detail: ''});
         heartbeat = new ListingHeartbeat({store, sessionId: session.sessionId, client, credential, report: () => receiverPresence(state, config.model)});
         heartbeat.start();
         let failures = 0;
@@ -946,7 +959,7 @@ export async function runReceiver(store: LocalStore, roomRef: string, sessionRef
                         if (request.providerWait) {
                             request = await client.resumeAfterProvider(room.roomId, credential, request.eventId);
                         }
-                        const outcome = await execute(request);
+                        const outcome = await execute(request, live);
                         if (outcome === 'provider_wait') {
                             providerWaiting = true;
                             probeResolved = probeClaimed;
@@ -991,7 +1004,7 @@ export async function runReceiver(store: LocalStore, roomRef: string, sessionRef
     } finally {
         await stop();
         await receipts?.stop();
-        await live.stop();
+        await live?.stop();
         await heartbeat?.stop();
         clearInterval(timer);
         process.removeListener('SIGTERM', stop);
