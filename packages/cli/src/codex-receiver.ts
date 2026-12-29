@@ -1,4 +1,5 @@
 import {spawn} from 'node:child_process';
+import {runtimeCommand} from './runtime-launch.js';
 import {FILE_RETENTION_INSTRUCTIONS, FILE_RETENTION_TOOL_DESCRIPTION} from './file-retention-instructions.js';
 import {DOCUMENTATION_TOOL_DESCRIPTION, DOCUMENTATION_TOOL_SCHEMA, documentationTool} from './documentation-tool.js';
 import type {ChildProcessWithoutNullStreams} from 'node:child_process';
@@ -55,7 +56,9 @@ export class CodexReceiver {
     constructor(private readonly options: RuntimeOptions) {}
 
     async connect(): Promise<string> {
-        this.child = spawn(this.options.executable ?? 'codex', this.options.args ?? ['app-server', '--stdio'], {
+        const command = runtimeCommand('codex', this.options.executable, this.options.args ?? ['app-server', '--stdio']);
+        this.child = spawn(command.file, command.args, {
+            windowsHide: true,
             cwd: this.options.cwd,
             stdio: ['pipe', 'pipe', 'pipe']
         });

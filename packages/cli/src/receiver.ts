@@ -195,6 +195,7 @@ export async function startReceiver(store: LocalStore, roomRef: string, sessionR
     const child = spawn(process.execPath, [resolve(process.argv[1]!), 'receiver-run', '--room', room.roomId, '--session', session.sessionId], {
         cwd,
         detached: true,
+        windowsHide: true,
         stdio: ['ignore', log, log],
         env: {...process.env, PAIRLOBBY_DATA_DIR: store.directory, PAIRLOBBY_ROOM: room.roomId, PAIRLOBBY_SESSION: session.sessionId}
     });
@@ -245,7 +246,7 @@ async function refreshReceiver(store: LocalStore, roomId: string, sessionId: str
         const environment: NodeJS.ProcessEnv = {...process.env, PAIRLOBBY_DATA_DIR: store.directory};
         delete environment['PAIRLOBBY_TEST_RECEIVER_VERSION'];
         delete environment['PAIRLOBBY_TEST_RECEIVER_ENTRYPOINT'];
-        const child = spawn(process.execPath, [currentEntrypoint(), 'receiver-refresh-one', '--room', roomId, '--session', sessionId], {detached: true, stdio: 'ignore', env: environment});
+        const child = spawn(process.execPath, [currentEntrypoint(), 'receiver-refresh-one', '--room', roomId, '--session', sessionId], {detached: true, windowsHide: true, stdio: 'ignore', env: environment});
         child.on('error', () => {});
         child.unref();
         return 'scheduled';

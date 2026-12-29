@@ -1,9 +1,10 @@
 import {execFile} from 'node:child_process';
-import {accessSync, chmodSync, constants, existsSync, realpathSync, statSync} from 'node:fs';
-import {delimiter, join, resolve} from 'node:path';
+import {chmodSync, existsSync, realpathSync, statSync} from 'node:fs';
+import {join, resolve} from 'node:path';
 import {DatabaseSync} from 'node:sqlite';
 import {setTimeout as sleep} from 'node:timers/promises';
 import {promisify} from 'node:util';
+import {runtimeCommand, runtimeExecutable} from './runtime-launch.js';
 import {PairLobbyClient} from '@pairlobby/client';
 import type {LocalStore, SessionEntry} from '@pairlobby/client';
 import {newCredential, newId, ProtocolError, roomType} from '@pairlobby/protocol';
@@ -66,19 +67,7 @@ function actorSnapshot(snapshot: RoomSnapshot, participantId: string): void {
 }
 
 export async function preflightRuntime(runtime: ReceiverRuntimeName, cwd: string, effort?: string): Promise<string> {
-    let executable: string | undefined;
-    for (const directory of (process.env['PATH'] ?? '').split(delimiter)) {
-        const candidate = resolve(directory || process.cwd(), runtime);
-        try {
-            accessSync(candidate, constants.X_OK);
-            if (statSync(candidate).isFile()) {
-                executable = realpathSync(candidate);
-                break;
-            }
-        } catch {
-            // Try the next PATH entry; never install or change authentication implicitly.
-        }
-    }
+    const executable = runtimeExecutable(runtime);
     if (!executable) {
         throw new UsageError(`${runtime} is not installed on PATH. Install and sign in to its CLI, then retry.`);
     }
@@ -87,7 +76,8 @@ export async function preflightRuntime(runtime: ReceiverRuntimeName, cwd: string
         if (runtime === 'claude') {
             const environment = {...process.env};
             delete environment['CLAUDECODE'];
-            const {stdout} = await executeFile(executable, ['--help'], {cwd, env: environment, timeout: 8000, maxBuffer: 1024 * 1024});
+            const command = runtimeCommand(runtime, executable, ['--help']);
+            const {stdout} = await executeFile(command.file, command.args, {cwd, env: environment, windowsHide: true, timeout: 8000, maxBuffer: 1024 * 1024});
             const description = stdout.match(/--effort\b[\s\S]*?(?=\n\s+--|$)/)?.[0];
             if (!description || !new RegExp(`\\b${effort}\\b`).test(description)) {
                 throw new UsageError(`Installed Claude does not advertise --effort ${effort}. Update it or omit --effort.`);

@@ -3,6 +3,7 @@ import {accessSync, constants, mkdirSync, realpathSync} from 'node:fs';
 import {homedir} from 'node:os';
 import {delimiter, dirname, isAbsolute, join, resolve} from 'node:path';
 import {DatabaseSync} from 'node:sqlite';
+import {runtimeExecutable} from './runtime-launch.js';
 
 export type ProviderLimitKind = 'session' | 'weekly' | 'unknown';
 export type ProviderLimitSource = 'result' | 'result_errors' | 'stderr';
@@ -202,6 +203,9 @@ export function detectClaudeUsageLimit(evidence: ClaudeLimitEvidence): ProviderU
 
 function executableIdentity(runtime: string, executable?: string): string {
     const command = executable ?? runtime;
+    if (process.platform === 'win32') {
+        return runtimeExecutable(runtime, command) ?? command;
+    }
     const candidates = isAbsolute(command) || command.includes('/')
         ? [resolve(command)]
         : (process.env['PATH'] ?? '').split(delimiter).filter(Boolean).map((directory) => join(directory, command));
