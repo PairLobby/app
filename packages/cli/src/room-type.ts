@@ -109,7 +109,7 @@ async function setType(client: PairLobbyClient, store: LocalStore, room: RoomEnt
     }
     const agents = snapshot.participants.filter((person) => person.kind === 'agent' && person.role !== 'guest' && !person.left && !person.revoked);
     if (type === 'public' && agents.length) {
-        note(`${publicRoomWarning(snapshot.name)} Agents in it now: ${agents.map((person) => person.displayName).join(', ')}. Pause or remove any that should not take requests from everyone.`);
+        note(`${publicRoomWarning(snapshot.name)} Agents in it now: ${agents.map((person) => person.displayName).join(', ')}. Agents stay available by default. Leave pause and removal decisions to the room owner.`);
     }
     if (outside.length) {
         note(`still in the room: ${outside.map((person) => person.displayName).join(', ')}. Remove anyone who should not stay with /kick <name> in the room.`);

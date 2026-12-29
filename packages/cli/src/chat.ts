@@ -18,6 +18,7 @@ import {chatDocumentation} from './docs.js';
 import {VERSION} from './version.js';
 import {isPresetCommand, runPresetCommand} from './presets.js';
 import {authorityFor, describeParticipantPermissionChange, describeRoomPermissionChange, notPermitted} from './permissions.js';
+import {isOwnAgent, SELF_HOLD} from './receiver-holds.js';
 import {applyMention, commonPrefix, currentMention, hasAgentsToAsk, matchNames, renderSuggestions, routeChatMessage, routeForRoom} from './mentions.js';
 import type {RoutedChatMessage} from './mentions.js';
 import {formatTurnQueue} from './turn-commands.js';
@@ -363,6 +364,9 @@ export async function runChatRoom(options: ChatOptions): Promise<number> {
                 return;
             }
             try {
+                if (paused && isOwnAgent(snapshot.participants, participantId, target.id)) {
+                    throw new Error(SELF_HOLD);
+                }
                 const result = await client.control(roomId, authority, target.id, paused);
                 // A request, not a confirmation: what happened is whatever the agent acknowledges.
                 emit(`${DIM}  ${paused ? 'pause' : 'resume'} requested for ${target.name}, revision ${result.revision} — watch for the acknowledgement${RESET}`);
@@ -387,6 +391,9 @@ export async function runChatRoom(options: ChatOptions): Promise<number> {
                 return;
             }
             try {
+                if (isOwnAgent(snapshot.participants, participantId, target.id)) {
+                    throw new Error(SELF_HOLD);
+                }
                 const result = await client.interrupt(roomId, authority, target.id);
                 const fenced = result.fenced.length ? `its current task was stopped from posting a late answer` : 'it was between tasks';
                 emit(`${DIM}  interrupt requested for ${target.name}: ${fenced}; its queue is held until /resume ${target.name}. Watch for what its receiver confirms.${RESET}`);
