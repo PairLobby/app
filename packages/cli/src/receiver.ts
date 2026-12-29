@@ -423,10 +423,11 @@ export async function runReceiver(store: LocalStore, roomRef: string, sessionRef
     let wakeReceiver: (() => void) | undefined;
     const stop = () => {
         stopped = true;
-        runtime?.close();
+        const closing = runtime?.close();
         void live.stop();
         wakeReceiver?.();
         void receipts?.stop();
+        return closing;
     };
     const timer = setInterval(() => {
         if (existsSync(location.stop)) {
@@ -604,7 +605,7 @@ export async function runReceiver(store: LocalStore, roomRef: string, sessionRef
                 leaseFailure = error instanceof Error ? error : new Error('Speaking turn could not be renewed');
                 // An interrupt fences the turn on purpose; let the interrupt stop the runtime and report it.
                 if (!interrupting) {
-                    runtime?.close();
+                    void runtime?.close();
                 }
             }).finally(() => { renewing = false; });
         }, 10_000) : undefined;
@@ -834,7 +835,7 @@ export async function runReceiver(store: LocalStore, roomRef: string, sessionRef
             // A failed or cancelled turn is not a proven provider checkpoint. The
             // next request starts a fresh conversation instead of resuming it.
             deleteValue('thread');
-            runtime?.close();
+            await runtime?.close();
             runtime = undefined;
         } finally {
             watching = false;
@@ -988,7 +989,7 @@ export async function runReceiver(store: LocalStore, roomRef: string, sessionRef
         status({state: 'error', detail: error instanceof Error ? error.message : 'Receiver failed'});
         return 1;
     } finally {
-        stop();
+        await stop();
         await receipts?.stop();
         await live.stop();
         await heartbeat?.stop();

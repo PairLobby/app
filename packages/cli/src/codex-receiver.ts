@@ -47,6 +47,7 @@ export class CodexReceiver {
     private sequence = 0;
     private active: ActiveTurn | undefined;
     private closed = false;
+    private processExit: Promise<void> = Promise.resolve();
     threadId = '';
     model: string | undefined;
     private threadModel: string | undefined;
@@ -61,6 +62,15 @@ export class CodexReceiver {
             windowsHide: true,
             cwd: this.options.cwd,
             stdio: ['pipe', 'pipe', 'pipe']
+        });
+        // A signal request can return while Windows still holds the child's working directory.
+        const child = this.child;
+        this.processExit = new Promise<void>((resolveExit) => {
+            if (child.pid === undefined) {
+                child.once('close', () => resolveExit());
+            } else {
+                child.once('exit', () => resolveExit());
+            }
         });
         this.child.stderr.on('data', () => {});
         this.child.on('error', (error) => this.fail(error));
@@ -336,8 +346,19 @@ export class CodexReceiver {
         this.closed = true;
     }
 
-    close(): void {
+    close(): Promise<void> {
         this.fail(new Error('Receiver stopped'));
-        this.child?.kill('SIGTERM');
+        const child = this.child;
+        if (child?.pid && !child.killed && child.exitCode === null && child.signalCode === null) {
+            child.kill('SIGTERM');
+            const force = setTimeout(() => {
+                if (child.exitCode === null && child.signalCode === null) {
+                    child.kill('SIGKILL');
+                }
+            }, 4000);
+            force.unref();
+            child.once('exit', () => clearTimeout(force));
+        }
+        return this.processExit;
     }
 }

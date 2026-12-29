@@ -33,6 +33,7 @@ jobs:
         run: >-
           npm test -- --maxWorkers=1
           packages/cli/tests/contact-safety.test.ts
+          packages/cli/tests/model-metadata.test.ts
           packages/cli/tests/managed-deadline.test.ts
           packages/cli/tests/spawn-options.test.ts
       - run: node packages/cli/dist/main.js --version

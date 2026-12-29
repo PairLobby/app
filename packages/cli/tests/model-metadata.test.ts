@@ -44,7 +44,7 @@ test('Codex publishes the thread model and reroutes, then restores the selected 
         expect(models.at(-1)).toBe('fixture-model');
         expect(runtime.model).toBe('fixture-model');
     } finally {
-        runtime.close();
+        await runtime.close();
     }
 });
 
