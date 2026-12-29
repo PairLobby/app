@@ -43,7 +43,8 @@ import {discoverableNote, joinCommand, localOnlyNote, parseJoinLink, shareTarget
 import {DEFAULT_SHARE, listingStatus, shareCommand, sharedCommand} from './directory-share.js';
 import {createType, roomCommand} from './room-type.js';
 import {visibilityCommand} from './visibility.js';
-import {publicRoomNotice} from './public-room.js';
+import {publicRoomNotice, publicRoomWarning} from './public-room.js';
+import {retryableStartup} from './receiver-startup.js';
 import {assertNotSelfPause, heldRecipients} from './receiver-holds.js';
 import {invitationNotice, rememberInvitations, scheduleInvitationCheck} from './invitation-notice.js';
 import {BUILT_IN_ORIGIN, activeEndpoint, endpointRelay, useEndpointOverride} from './endpoints.js';
@@ -467,9 +468,16 @@ async function main(argv: string[]): Promise<number> {
             }
             const {room, session, client, credential} = select(store, str(values, 'room'), str(values, 'session'));
             if (action === 'start') {
-                const warning = publicRoomNotice(await client.snapshot(room.roomId, credential));
-                if (warning) {
-                    note(warning);
+                try {
+                    const warning = publicRoomNotice(await client.snapshot(room.roomId, credential));
+                    if (warning) {
+                        note(warning);
+                    }
+                } catch (error) {
+                    if (!retryableStartup(error)) {
+                        throw error;
+                    }
+                    note('Room visibility is unavailable. The saved receiver will retry. If the room is public, any admitted member can send it requests.');
                 }
                 json(await startReceiver(store, room.roomId, session.sessionId, receiverStartOptions(values)));
             } else if (action === 'stop') {
@@ -1600,8 +1608,9 @@ function localDetail(values: Values): LocalRuntimeDetail {
     return {...(runtime ? {runtime} : {}), ...(conversationId ? {conversationId} : {}), ...(detected.terminal ? {terminal: detected.terminal} : {}), pid: detected.pid};
 }
 
-async function enableReceiver(store: LocalStore, values: Values, roomId: string, sessionId: string): Promise<EnabledReceiver> {
-    const {session, client, credential} = select(store, roomId, sessionId);
+async function enableReceiver(store: LocalStore, values: Values, room: JoinedRoom['room'], sessionId: string, opened = false): Promise<EnabledReceiver> {
+    const {roomId} = room;
+    const {session} = select(store, roomId, sessionId);
     if (session.kind !== 'agent' || session.role === 'guest') {
         return {receiver: null, warning: null};
     }
@@ -1613,14 +1622,21 @@ async function enableReceiver(store: LocalStore, values: Values, roomId: string,
     if (!receiverRuntimeName(session.runtime)) {
         return {receiver: null, warning: null};
     }
-    const warning = publicRoomNotice(await client.snapshot(roomId, credential));
+    // The join has already committed. A second network read must not strand the saved membership.
+    const warning = opened ? publicRoomWarning(room.name) : publicRoomNotice(room);
     if (warning && !flag(values, 'json')) {
         note(warning);
     }
     const receiver = await startReceiver(store, roomId, sessionId, receiverStartOptions(values));
     if (!flag(values, 'json')) {
         const name = receiver.runtime === 'claude' ? 'Claude' : receiver.runtime === 'qwen' ? 'Qwen' : 'Codex';
-        note(`Automatic receiver available. Room requests run in a managed ${name} session; no reader or listening agent is needed.`);
+        if (receiver.state === 'reconnecting') {
+            note('The receiver will reconnect to this room automatically. No need to join again.');
+        } else if (receiver.state === 'paused') {
+            note('The receiver is connected. A room pause or mute is holding requests.');
+        } else {
+            note(`Automatic receiver available. Room requests run in a managed ${name} session; no reader or listening agent is needed.`);
+        }
     }
     return {receiver, warning};
 }
@@ -1783,7 +1799,7 @@ async function createRoom(store: LocalStore, values: Values, online = false): Pr
             note(`Room created, but it could not be opened to the local network: ${error instanceof Error ? error.message : String(error)}`);
         }
     }
-    const {receiver, warning, manualReceiveWarning} = await enableReceiver(store, values, created.roomId, identity.sessionId);
+    const {receiver, warning, manualReceiveWarning} = await enableReceiver(store, values, created.room, identity.sessionId, openLocal);
     const share = await joinCommand(serverUrl, created.invite.code);
     if (flag(values, 'json')) {
         json({roomId: created.roomId, name, serverUrl, shareServerUrl: share.target.localOnly ? null : share.target.serverUrl, joinCommand: share.command, participantId: created.participantId, sessionId: identity.sessionId, invite: created.invite, ...(flag(values, 'open-local') ? {localJoin: openLocal} : {}), ...localDetail(values), receiver, ...(warning ? {publicRoomWarning: warning} : {}), ...(manualReceiveWarning ? {manualReceiveWarning} : {})});
@@ -1989,7 +2005,7 @@ function saveJoinedMembership(store: LocalStore, values: Values, joined: JoinedR
 async function finishJoin(store: LocalStore, values: Values, joined: JoinedRoom, serverUrl: string, identity: LocalIdentity, code?: string): Promise<number> {
     saveJoinedMembership(store, values, joined, serverUrl, identity, code);
 
-    const {receiver, warning, manualReceiveWarning} = await enableReceiver(store, values, joined.roomId, identity.sessionId);
+    const {receiver, warning, manualReceiveWarning} = await enableReceiver(store, values, joined.room, identity.sessionId);
     if (flag(values, 'json')) {
         json({
             roomId: joined.roomId,
