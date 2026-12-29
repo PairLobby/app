@@ -3,6 +3,7 @@ import type {RoomSnapshot} from '@pairlobby/protocol';
 import type {PairLobbyClient, RoomInvitation} from '@pairlobby/client';
 import {isHostedUrl, joinCommand} from './share.js';
 import {authorityFor, notPermitted, runPermissionCommand} from './permissions.js';
+import {isOwnAgent, SELF_HOLD} from './receiver-holds.js';
 import {formatTurnQueue, runTurnCommand} from './turn-commands.js';
 
 export type RoomCommandContext = {
@@ -157,6 +158,9 @@ export async function runRoomCommand(line: string, context: RoomCommandContext):
         return `${argument} was kicked. Their credential and invite seat can no longer be used.`;
     }
     if (command === '/mute' || command === '/unmute') {
+        if (command === '/mute' && isOwnAgent(snapshot.participants, participantId, target)) {
+            throw new Error(SELF_HOLD);
+        }
         await client.setMuted(roomId, owner, target, command === '/mute');
         return `${argument} was ${command === '/mute' ? 'muted' : 'unmuted'}.`;
     }

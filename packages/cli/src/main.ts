@@ -44,6 +44,7 @@ import {DEFAULT_SHARE, listingStatus, shareCommand, sharedCommand} from './direc
 import {createType, roomCommand} from './room-type.js';
 import {visibilityCommand} from './visibility.js';
 import {publicRoomNotice} from './public-room.js';
+import {assertNotSelfPause, heldRecipients} from './receiver-holds.js';
 import {invitationNotice, rememberInvitations, scheduleInvitationCheck} from './invitation-notice.js';
 import {BUILT_IN_ORIGIN, activeEndpoint, endpointRelay, useEndpointOverride} from './endpoints.js';
 import {DEFAULT_SETUP, setupCommand} from './setup.js';
@@ -704,9 +705,9 @@ async function main(argv: string[]): Promise<number> {
         case 'interrupt':
             return interruptAgent(store, values, positionals.slice(1).join(' '));
         case 'pause':
-            return setPaused(store, values, positionals[1], true);
+            return setPaused(store, values, positionals.slice(1).join(' '), true);
         case 'resume':
-            return setPaused(store, values, positionals[1], false);
+            return setPaused(store, values, positionals.slice(1).join(' '), false);
         case 'close':
             return closeRoom(store, values);
         case 'serve':
@@ -2144,6 +2145,7 @@ async function sendMessage(store: LocalStore, values: Values, text: string): Pro
             await sleep(Math.min(1000, Math.max(0, deadline - Date.now())));
         }
     }
+    const held = heldRecipients(snapshot?.participants ?? [], recipientId ? [recipientId] : result.event.recipientIds ?? []);
     const timedOut = (!!recipientId || waitForGroup) && seconds > 0 && !acknowledged && !queuedForTurn;
     if (flag(values, 'json')) {
         json({
@@ -2154,6 +2156,7 @@ async function sendMessage(store: LocalStore, values: Values, text: string): Pro
             requiresReply: !!recipientId || group,
             ...(group ? {recipientIds: result.event.recipientIds} : {}),
             ...(queuedForTurn ? {waitingForTurn: true} : {}),
+            ...(held.length ? {heldAtSend: held} : {}),
             error: timedOut ? 'Recipient did not acknowledge before the deadline. The request is still queued; do not resend it as a new request.' : null
         });
     } else {
@@ -2162,6 +2165,12 @@ async function sendMessage(store: LocalStore, values: Values, text: string): Pro
                 ? `acknowledged ${result.event.eventId}; a final reply is still required`
                 : timedOut ? `DELIVERY UNCONFIRMED: ${result.event.eventId}. The request remains pending; check the recipient adapter.` : `queued ${result.event.eventId}`
         );
+    }
+    if (!flag(values, 'json')) {
+        for (const person of held) {
+            const reason = [person.paused && 'paused', person.muted && 'muted'].filter(Boolean).join(' and ');
+            note(`${person.displayName} was ${reason} when sent. The relay holds work until the restriction is lifted. Do not resend or rejoin.`);
+        }
     }
     return timedOut ? 1 : 0;
 }
@@ -2811,6 +2820,9 @@ async function setPaused(store: LocalStore, values: Values, target: string | und
     const client = new PairLobbyClient(room.serverUrl);
     const snapshot = await client.snapshot(room.roomId, credential);
     const targetId = resolveRecipient(snapshot.participants, target);
+    if (paused) {
+        assertNotSelfPause(store, room, targetId, {agent: flag(values, 'agent'), runtime: str(values, 'runtime'), sessionId: str(values, 'session')});
+    }
     const result = await client.control(room.roomId, credential, targetId, paused);
 
     if (flag(values, 'json')) {
@@ -3002,6 +3014,7 @@ async function interruptAgent(store: LocalStore, values: Values, target: string)
         throw new UsageError('this relay cannot interrupt agents yet; update it, or use "pairlobby pause" to hold later work');
     }
     const targetId = resolveRecipient(snapshot.participants, target);
+    assertNotSelfPause(store, room, targetId, {agent: flag(values, 'agent'), runtime: str(values, 'runtime'), sessionId: str(values, 'session')});
     const result = await client.interrupt(room.roomId, credential, targetId);
     if (flag(values, 'json')) {
         json({revision: result.revision, targetParticipantId: targetId, fenced: result.fenced});

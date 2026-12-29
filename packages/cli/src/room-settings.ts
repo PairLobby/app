@@ -5,6 +5,7 @@ import type {RoomPanelPage, RoomPanelRow, PanelEdit} from './room-panel.js';
 import {parseExpiry} from './when.js';
 import {AUTO_CLOSE_CHOICES, describeAutoClose, formatAutoClose, parseAutoClose} from './auto-close.js';
 import {PERMISSION_LABELS, authorityFor} from './permissions.js';
+import {isOwnAgent} from './receiver-holds.js';
 import {loadRoomStatus, roomStatusRows} from './room-status.js';
 import {visibleTo} from './render.js';
 import {moveBlocker, moveRoomOnline} from './move-room.js';
@@ -195,11 +196,14 @@ async function memberPage(context: RoomSettingsContext, id: string): Promise<Roo
     // A member the room lets use a command gets the control too, except against an admin.
     const may = (permission: RoomPermission) => Boolean(authority) || (room.lifecycle === 'open' && person.role !== 'controller' && Boolean(authorityFor(room, context.participantId, permission, context.credential)));
     const control = (permission: RoomPermission, key: string, label: string, value: string, confirm: string, run: (owner: string) => Promise<unknown>) => rows.push({id: key, label, value, section: 'Controls', ...(may(permission) ? {action: {kind: 'command' as const, confirm, run: () => change(context, run, permission)}} : {hint: 'Owner or admin access required, or a permission for this command.'})});
-    control('mute', 'mute', person.muted ? 'Unmute' : 'Mute', person.muted ? 'Muted' : 'Can write', `${person.muted ? 'Unmute' : 'Mute'} ${person.displayName}? Reading and receipts continue.`, (owner) => context.client.setMuted(context.roomId, owner, id, !person.muted));
-    if (person.kind === 'agent' && room.interruptSupported && !person.paused) {
+    const ownAgent = isOwnAgent(room.participants, context.participantId, id);
+    if (!ownAgent || person.muted) {
+        control('mute', 'mute', person.muted ? 'Unmute' : 'Mute', person.muted ? 'Muted' : 'Can write', `${person.muted ? 'Unmute' : 'Mute'} ${person.displayName}? Reading and receipts continue.`, (owner) => context.client.setMuted(context.roomId, owner, id, !person.muted));
+    }
+    if (!ownAgent && person.kind === 'agent' && room.interruptSupported && !person.paused) {
         control('pause', 'interrupt', 'Interrupt current task', 'Stop the turn it is running', `Interrupt ${person.displayName}? Its current task stops and cannot post an answer; its queued requests wait until you resume it. Edits or commands already carried out are not undone.`, (owner) => context.client.interrupt(context.roomId, owner, id));
     }
-    if (person.kind === 'agent') {
+    if (person.kind === 'agent' && (!ownAgent || person.paused)) {
         control('pause', 'pause', person.paused ? 'Resume requests' : 'Pause requests', person.paused ? 'Paused' : 'Accepting requests', `${person.paused ? 'Resume' : 'Pause'} ${person.displayName}? This does not verify interruption of tools already running.`, (owner) => context.client.control(context.roomId, owner, id, !person.paused));
     }
     if (id !== context.participantId) {
