@@ -23,7 +23,8 @@ export interface ReceiverRuntime {
     execute(request: MessageRequest, hooks: RuntimeHooks): Promise<string>;
     /** Stops the running turn, if any, and resolves once the runtime confirms what stopped. */
     interrupt(): Promise<InterruptOutcome>;
-    close(): void;
+    /** Shutdown starts immediately. Await asynchronous exit before releasing the receiver's files. */
+    close(): void | Promise<void>;
 }
 
 export type ReceiverRuntimeName = 'codex' | 'claude' | 'qwen';

@@ -195,6 +195,7 @@ export async function startReceiver(store: LocalStore, roomRef: string, sessionR
     const child = spawn(process.execPath, [resolve(process.argv[1]!), 'receiver-run', '--room', room.roomId, '--session', session.sessionId], {
         cwd,
         detached: true,
+        windowsHide: true,
         stdio: ['ignore', log, log],
         env: {...process.env, PAIRLOBBY_DATA_DIR: store.directory, PAIRLOBBY_ROOM: room.roomId, PAIRLOBBY_SESSION: session.sessionId}
     });
@@ -245,7 +246,7 @@ async function refreshReceiver(store: LocalStore, roomId: string, sessionId: str
         const environment: NodeJS.ProcessEnv = {...process.env, PAIRLOBBY_DATA_DIR: store.directory};
         delete environment['PAIRLOBBY_TEST_RECEIVER_VERSION'];
         delete environment['PAIRLOBBY_TEST_RECEIVER_ENTRYPOINT'];
-        const child = spawn(process.execPath, [currentEntrypoint(), 'receiver-refresh-one', '--room', roomId, '--session', sessionId], {detached: true, stdio: 'ignore', env: environment});
+        const child = spawn(process.execPath, [currentEntrypoint(), 'receiver-refresh-one', '--room', roomId, '--session', sessionId], {detached: true, windowsHide: true, stdio: 'ignore', env: environment});
         child.on('error', () => {});
         child.unref();
         return 'scheduled';
@@ -422,10 +423,11 @@ export async function runReceiver(store: LocalStore, roomRef: string, sessionRef
     let wakeReceiver: (() => void) | undefined;
     const stop = () => {
         stopped = true;
-        runtime?.close();
+        const closing = runtime?.close();
         void live.stop();
         wakeReceiver?.();
         void receipts?.stop();
+        return closing;
     };
     const timer = setInterval(() => {
         if (existsSync(location.stop)) {
@@ -603,7 +605,7 @@ export async function runReceiver(store: LocalStore, roomRef: string, sessionRef
                 leaseFailure = error instanceof Error ? error : new Error('Speaking turn could not be renewed');
                 // An interrupt fences the turn on purpose; let the interrupt stop the runtime and report it.
                 if (!interrupting) {
-                    runtime?.close();
+                    void runtime?.close();
                 }
             }).finally(() => { renewing = false; });
         }, 10_000) : undefined;
@@ -833,7 +835,7 @@ export async function runReceiver(store: LocalStore, roomRef: string, sessionRef
             // A failed or cancelled turn is not a proven provider checkpoint. The
             // next request starts a fresh conversation instead of resuming it.
             deleteValue('thread');
-            runtime?.close();
+            await runtime?.close();
             runtime = undefined;
         } finally {
             watching = false;
@@ -987,7 +989,7 @@ export async function runReceiver(store: LocalStore, roomRef: string, sessionRef
         status({state: 'error', detail: error instanceof Error ? error.message : 'Receiver failed'});
         return 1;
     } finally {
-        stop();
+        await stop();
         await receipts?.stop();
         await live.stop();
         await heartbeat?.stop();

@@ -1,4 +1,5 @@
 import {spawn} from 'node:child_process';
+import {runtimeCommand} from './runtime-launch.js';
 import {FILE_RETENTION_INSTRUCTIONS} from './file-retention-instructions.js';
 import type {ChildProcessWithoutNullStreams} from 'node:child_process';
 import {randomUUID} from 'node:crypto';
@@ -122,7 +123,8 @@ export class QwenReceiver implements ReceiverRuntime {
                 let stderr = '';
                 let shutdown: NodeJS.Timeout | undefined;
                 let terminating = false;
-                const child = spawn(this.options.executable ?? 'qwen', args, {cwd: this.options.cwd, env: environment, stdio: ['pipe', 'pipe', 'pipe'], detached: OWN_PROCESS_GROUP});
+                const command = runtimeCommand('qwen', this.options.executable, args);
+                const child = spawn(command.file, command.args, {cwd: this.options.cwd, env: environment, windowsHide: true, stdio: ['pipe', 'pipe', 'pipe'], detached: OWN_PROCESS_GROUP});
                 this.child = child;
                 let markClosed: () => void = () => {};
                 const run = {closed: new Promise<void>((done) => { markClosed = done; }), interrupted: false, forced: false};

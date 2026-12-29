@@ -1,0 +1,39 @@
+name: Windows receivers
+
+on:
+  pull_request:
+    paths:
+      - '.github/workflows/windows.yml'
+      - 'packages/cli/**'
+      - 'packages/client/**'
+      - 'package.json'
+      - 'package-lock.json'
+
+permissions:
+  contents: read
+
+concurrency:
+  group: windows-receivers-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  receivers:
+    runs-on: windows-latest
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v6
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      - name: Build and exercise the managed runtime processes
+        run: >-
+          npm test -- --maxWorkers=1
+          packages/cli/tests/contact-safety.test.ts
+          packages/cli/tests/model-metadata.test.ts
+          packages/cli/tests/managed-deadline.test.ts
+          packages/cli/tests/spawn-options.test.ts
+      - run: node packages/cli/dist/main.js --version

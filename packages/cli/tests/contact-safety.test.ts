@@ -92,7 +92,7 @@ async function run(runtime: ReceiverRuntime, requests: MessageRequest[]): Promis
             expect(await runtime.execute(each, hooks)).toBe('answered');
         }
     } finally {
-        runtime.close();
+        await runtime.close();
     }
 }
 
@@ -148,7 +148,7 @@ describe('managed runtimes', () => {
             await expect(runtime.execute(request(QUESTIONS), hooks)).rejects.toThrow('cannot answer a directory contact read-only');
             expect(await runtime.execute(request(), hooks)).toBe('answered');
         } finally {
-            runtime.close();
+            await runtime.close();
         }
         expect(recorded(directory).map((turn) => turn.sandbox)).toEqual([null]);
     });
