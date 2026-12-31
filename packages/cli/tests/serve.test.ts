@@ -1,5 +1,5 @@
 import {spawn} from 'node:child_process';
-import {mkdtempSync, rmSync} from 'node:fs';
+import {mkdtempSync, rmSync, writeFileSync} from 'node:fs';
 import {tmpdir} from 'node:os';
 import {join, resolve} from 'node:path';
 
@@ -36,7 +36,29 @@ function serveOutput(args: string[]): Promise<string> {
     });
 }
 
-test('test_serve_stays_on_loopback_by_default', async () => {
+test('a fresh desktop shares its relay on the LAN and restricts creation to this device across restarts', async () => {
+    for (let attempt = 0; attempt < 2; attempt++) {
+        const output = await serveOutput([]);
+        expect(output).toContain('Shared with: this device and local network peers');
+        expect(output).toContain('Create rooms on this device');
+        expect(output).not.toContain('anyone who can reach');
+    }
+});
+
+test('older databases and settings stay on loopback until explicitly shared', async () => {
+    const store = new LocalStore(join(directory, 'client'));
+    writeFileSync(join(store.directory, 'rooms.sqlite'), '');
+    expect(store.settings().relayNetwork).toBe('off');
+    expect(await serveOutput([])).not.toMatch(/Shared with/);
+    rmSync(join(store.directory, 'rooms.sqlite'));
+    writeFileSync(join(store.directory, 'settings.json'), '{}');
+    expect(store.settings().relayNetwork).toBe('off');
+    store.setSettings({relayNetwork: 'lan'});
+    expect(await serveOutput([])).toMatch(/Shared with: this device and local network peers/);
+});
+
+test('network-sharing off keeps the relay on loopback', async () => {
+    new LocalStore(join(directory, 'client')).setSettings({relayNetwork: 'off'});
     const output = await serveOutput([]);
     expect(output).toMatch(/PairLobby server on http:\/\/127\.0\.0\.1:\d+/);
     expect(output).not.toMatch(/Shared with/);

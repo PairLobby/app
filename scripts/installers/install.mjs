@@ -135,5 +135,6 @@ try {
             for(const file of profiles)if(!existsSync(file)||!readFileSync(file,'utf8').includes(line.trim()))appendFileSync(file,line);
         }
     }
+    console.log('New desktop relays share private rooms over your LAN using plain HTTP. Use a trusted network, or run pairlobby settings network-sharing off before pairlobby serve.');
     console.log(`PairLobby ${version} installed: ${target}\nOpen a new terminal and run: pairlobby --version\nInstall and sign into Codex CLI, Claude Code or Qwen Code separately. From your project, join with --runtime codex, --runtime claude or --runtime qwen for automatic receiving. Each uses a separate managed conversation; no listening subagent is needed.`);
 } finally {rmSync(work,{recursive:true,force:true});}

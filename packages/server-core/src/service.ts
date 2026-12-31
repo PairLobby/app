@@ -156,6 +156,8 @@ export interface CreateRoomInput extends Identity {
     roomId?: string;
     /** The relay member creating the room, verified by the relay from a personal token. Never taken from a client request. */
     owner?: string | undefined;
+    /** Verified by the desktop relay, never read from the creation body. */
+    networkOwner?: string;
     /** Who sees the room; needs an owner. Absent means the owner's default. */
     visibility?: RoomVisibility | undefined;
 }
@@ -580,7 +582,8 @@ export class RoomService {
             },
             this.ctx()
         );
-        await this.store.createRoom(created.mutation.room, created.participant, created.mutation.appendEvent);
+        const record = input.networkOwner ? {...created.mutation.room, networkOwner: input.networkOwner} : created.mutation.room;
+        await this.store.createRoom(record, created.participant, created.mutation.appendEvent);
         const invite = await this.mintInvite(created.room.roomId, input.controllerCredential, 'member');
         const view = await this.view(created.room.roomId);
         return {roomId: created.room.roomId, participantId: created.participant.participantId, invite, snapshot: this.snapshotOf(view)};
@@ -1473,12 +1476,18 @@ export class RoomService {
      * once the transport has established where the request came from; the room
      * itself must also allow it.
      */
-    async joinOnLocalNetwork(roomId: string, input: GuestJoinInput): Promise<RedeemResult> {
+    async joinOnLocalNetwork(roomId: string, input: GuestJoinInput, networkAccount?: string): Promise<RedeemResult> {
         const view = await this.view(roomId);
         if (!(await this.sees(view.room, input.member))) {
             throw new ProtocolError('unauthorized', NOT_VISIBLE);
         }
-        return this.joinWithoutInvite(roomId, input, joinOnLocalNetwork);
+        return this.joinWithoutInvite(roomId, input, (current, identity, context) => {
+            // Recheck the current policy on every revision retry. This grants a member seat only.
+            if (networkAccount && current.room.networkOwner === networkAccount && current.room.policy.type === 'private') {
+                return joinRoom(current, {...identity, role: 'member'}, context);
+            }
+            return joinOnLocalNetwork(current, identity, context);
+        });
     }
 
     /** A retry with the same credential gets its original membership back instead of a second one. */

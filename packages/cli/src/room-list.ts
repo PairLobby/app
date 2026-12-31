@@ -3,7 +3,7 @@ import {platform} from 'node:os';
 import {PairLobbyClient} from '@pairlobby/client';
 import type {LocalStore, RoomEntry, SessionEntry} from '@pairlobby/client';
 import {ProtocolError, roomType} from '@pairlobby/protocol';
-import type {ParticipantView, RoomSnapshot} from '@pairlobby/protocol';
+import type {LocalRoom, ParticipantView, RoomSnapshot} from '@pairlobby/protocol';
 import {lastMessage} from './find.js';
 import {followMovedRoom} from './move-room.js';
 import type {OnlineRoom} from './online.js';
@@ -40,7 +40,23 @@ export const SESSION_COLUMNS: ListColumn[] = [
 
 /** Only snapshots: listing never joins, acknowledges messages, or starts model work. */
 export async function loadRoomList(store: LocalStore, signal?: AbortSignal): Promise<RoomListEntry[]> {
-    return Promise.all(store.rooms().map((room) => loadRoomEntry(store, room, signal)));
+    const entries = await Promise.all(store.rooms().map((room) => loadRoomEntry(store, room, signal)));
+    // Reachability is a relay property. Ask once per loopback address, even with many rooms.
+    const addresses = new Set(entries.filter((entry) => entry.reachable && isLoopbackUrl(entry.room.serverUrl)).map((entry) => entry.room.serverUrl));
+    const shared = new Map<string, boolean>();
+    await Promise.all([...addresses].map(async (url) => {
+        const timeout = AbortSignal.timeout(1200);
+        const client = new PairLobbyClient(url, undefined, signal ? AbortSignal.any([signal, timeout]) : timeout);
+        const info = await client.describe();
+        shared.set(url, Boolean(info?.shareUrls?.length || info?.discoverable));
+    }));
+    for (const entry of entries) {
+        const reachable = shared.get(entry.room.serverUrl);
+        if (reachable !== undefined) {
+            entry.networkReachable = reachable;
+        }
+    }
+    return entries;
 }
 
 async function loadRoomEntry(store: LocalStore, room: RoomEntry, signal?: AbortSignal, followed = false): Promise<RoomListEntry> {
@@ -86,12 +102,12 @@ export const MEMBER_ICONS: Record<IconSet, {agents: string; people: string}> = {
 
 export const LOCATION_LABELS: Record<RoomLocation, string> = {online: 'online, on a hosted relay', network: 'on the local network or tailnet', device: 'on this device only'};
 
-/** A loopback room counts as on the network once its owner lets the network join it by name. */
-export function roomLocation(serverUrl: string, localJoin = false): RoomLocation {
+/** A loopback room may be reachable over the network even if an invite is required. */
+export function roomLocation(serverUrl: string, networkReachable = false): RoomLocation {
     if (isHostedUrl(serverUrl) || new URL(serverUrl).protocol === 'https:') {
         return 'online';
     }
-    return isLoopbackUrl(serverUrl) && !localJoin ? 'device' : 'network';
+    return isLoopbackUrl(serverUrl) && !networkReachable ? 'device' : 'network';
 }
 
 /** A room list date: UTC to the minute, which is all a list needs. */
@@ -161,14 +177,14 @@ export function roomRows(entries: RoomListEntry[], icons: IconSet = 'symbols', n
         const people = active?.filter((person) => person.kind === 'human').length ?? null;
         const created = snapshot?.createdAt ?? room.createdAt;
         const expires = snapshot ? snapshot.expiresAt : room.expiresAt;
-        const location = roomLocation(room.serverUrl, snapshot?.policy.localJoin);
-        const values = {where: LOCATION_ICONS[icons][location], name: snapshot?.name ?? room.name, type: snapshot && !isHostedUrl(room.serverUrl) ? roomType(snapshot.policy) : 'Unknown', state: roomState(entry), agents: agents === null ? 'Unknown' : String(agents), people: people === null ? 'Unknown' : String(people), latest, created: listDate(created), expires: expires === null ? 'Never' : listDate(expires), id: room.roomId, relay: relayLabel(room.serverUrl)};
+        const location = roomLocation(room.serverUrl, entry.networkReachable);
+        const values = {where: LOCATION_ICONS[icons][location], name: snapshot?.name ?? room.name, type: snapshot && (snapshot.policy.type || !isHostedUrl(room.serverUrl)) ? roomType(snapshot.policy) : 'Unknown', state: roomState(entry), agents: agents === null ? 'Unknown' : String(agents), people: people === null ? 'Unknown' : String(people), latest, created: listDate(created), expires: expires === null ? 'Never' : listDate(expires), id: room.roomId, relay: relayLabel(room.serverUrl)};
         return {id: room.roomId, roomId: room.roomId, values, sortValues: {...values, where: location, agents, people, latest: lastMessageAt ?? null, created, expires: expires ?? Number.POSITIVE_INFINITY}};
     });
 }
 
 /** A room found on the network and open to it, which this device has not joined. */
-export type NetworkRoom = {url: string; label: string; room: {roomId: string; name: string; createdAt: number; participantCount: number; type?: 'public' | 'protected' | undefined}};
+export type NetworkRoom = {url: string; label: string; room: LocalRoom};
 
 export const NETWORK_STATE = 'on network';
 

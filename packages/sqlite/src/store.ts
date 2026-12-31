@@ -413,14 +413,23 @@ export class SqliteStore implements RoomStore {
         return row ? (JSON.parse(row.body) as InviteRecord) : null;
     }
 
-    /** Open, unexpired rooms that can be joined by name, public or protected: those named `name`, ignoring case, or without a name the newest 50. */
-    localJoinRooms(name?: string, now = Date.now()): LocalRoom[] {
-        const open = "SELECT room_id, body FROM rooms WHERE (json_extract(body, '$.policy.localJoin') = 1 OR json_extract(body, '$.policy.type') = 'protected') AND json_extract(body, '$.lifecycle') = 'open'";
+    /** Only a verified creator sees their private rooms alongside ordinary network results. */
+    localJoinRooms(name?: string, now = Date.now(), networkAccount?: string): LocalRoom[] {
+        const open = `SELECT body FROM rooms
+            WHERE (json_extract(body, '$.policy.localJoin') = 1 OR json_extract(body, '$.policy.type') = 'protected'
+                OR (json_extract(body, '$.policy.type') = 'private' AND json_extract(body, '$.networkOwner') = ?))
+            AND json_extract(body, '$.lifecycle') = 'open'
+            AND (json_extract(body, '$.expiresAt') IS NULL OR json_extract(body, '$.expiresAt') > ?)`;
         const rows = (name === undefined
-            ? this.db.prepare(`${open} ORDER BY json_extract(body, '$.createdAt') DESC LIMIT 50`).all()
-            : this.db.prepare(`${open} AND lower(json_extract(body, '$.name')) = lower(?)`).all(name)) as {room_id: string; body: string}[];
+            ? this.db.prepare(`${open} ORDER BY json_extract(body, '$.createdAt') DESC LIMIT 50`).all(networkAccount ?? null, now)
+            : this.db.prepare(`${open} AND lower(json_extract(body, '$.name')) = lower(?)`).all(networkAccount ?? null, now, name)) as {body: string}[];
         const count = this.db.prepare("SELECT count(*) AS active FROM participants WHERE room_id = ? AND json_extract(body, '$.revokedAt') IS NULL AND json_extract(body, '$.leftAt') IS NULL");
-        return rows.map((row) => JSON.parse(row.body) as RoomRecord).filter((room) => room.expiresAt === null || room.expiresAt > now).map((room) => ({roomId: room.roomId, name: room.name, createdAt: room.createdAt, participantCount: Number((count.get(room.roomId) as {active: number}).active), type: room.policy.localJoin ? 'public' as const : 'protected' as const}));
+        return rows.map((row) => {
+            const room = JSON.parse(row.body) as RoomRecord;
+            const participantCount = Number(count.get(room.roomId)?.['active'] ?? 0);
+            const type = room.policy.localJoin ? 'public' : room.policy.type === 'protected' ? 'protected' : 'private';
+            return {roomId: room.roomId, name: room.name, createdAt: room.createdAt, participantCount, type};
+        });
     }
 
     /** Whether any invite digest starts with this lowercase hex prefix; a range over the primary key, not a scan. */
@@ -842,7 +851,7 @@ export class SqliteStore implements RoomStore {
         if (!head) {
             throw new ProtocolError('room_not_found', 'no such room');
         }
-        const room = JSON.parse(head.body) as RoomRecord;
+        const {networkOwner: _, ...room} = JSON.parse(head.body) as RoomRecord;
         yield {kind: 'room', room, earliestSeq: Number(head.earliest_seq)};
         for (const participant of this.rows<ParticipantRecord>('SELECT body FROM participants WHERE room_id=? ORDER BY participant_id', roomId)) {
             yield {kind: 'participant', participant};
@@ -924,7 +933,9 @@ export class SqliteStore implements RoomStore {
                     if (this.db.prepare('SELECT 1 FROM rooms WHERE room_id=?').get(record.room.roomId)) {
                         throw refuse('a room with this id already exists here');
                     }
-                    room = adapt(record.room);
+                    // A LAN account binding belongs to the original relay, even on an imported older transfer.
+                    const {networkOwner: _, ...portable} = record.room;
+                    room = adapt(portable);
                     nextSeq = record.earliestSeq;
                     this.db.prepare('INSERT INTO rooms (room_id, earliest_seq, body) VALUES (?, ?, ?)').run(room.roomId, record.earliestSeq, JSON.stringify(room));
                     continue;

@@ -65,6 +65,10 @@ pairlobby create --name my-project --as hugo --human
 pairlobby join <CODE> --runtime codex
 ```
 
+A fresh desktop relay shares private rooms on the LAN using plain HTTP. On an untrusted network, run `pairlobby settings network-sharing off` before starting the relay. If you sign in on both devices before creating a room, you can join it by name from the other device. Other accounts need an invite.
+
+Use `pairlobby settings default-room-location online` for hosted rooms by default, or `pairlobby settings default-room-type public` to let network or team members enter new rooms without a code. [Room defaults and network options](GUIDE.md#other-devices-on-your-network) explains how to change these choices.
+
 Joining opens the interactive room. Address one agent with `@name`, several with multiple mentions, or every eligible agent with `@all`.
 
 From chat you can also spawn agents:

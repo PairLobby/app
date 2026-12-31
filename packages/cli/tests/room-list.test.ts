@@ -31,8 +31,12 @@ test('listing is read-only, JSON retains saved sessions without credentials, and
             store.addSession(created.roomId, {sessionId: person.sessionId, participantId: person.participantId, displayName: person.displayName, kind: 'human', role: 'member', joinedAt: Date.now(), lastReadSeq: 0, cwd: directory});
             store.putCredential(created.roomId, person.sessionId, person.credential);
         }
+        await client.setLocalJoin(created.roomId, created.controllerCredential, true);
         const before = await client.snapshot(created.roomId, created.participantCredential);
         const entries = await loadRoomList(store);
+        expect(entries[0]?.snapshot?.policy.localJoin).toBe(true);
+        expect(roomRows(entries)[0]?.sortValues['where']).toBe('device');
+        expect(roomRows(entries.map((entry) => ({...entry, networkReachable: true})))[0]?.sortValues['where']).toBe('network');
         const json = roomListJson(store, entries, {key: 'name', descending: false});
         expect(json).toMatchObject({count: 1, rooms: [{name: 'Room 10', reachable: true, error: null, sessions: [{state: 'Joined'}, {state: 'Joined'}]}]});
         expect(JSON.stringify(json)).not.toContain(created.participantCredential);

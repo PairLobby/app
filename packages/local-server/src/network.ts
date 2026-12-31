@@ -64,7 +64,7 @@ function localName(): string {
  * Answers mDNS queries for PairLobby relays with this relay's port and current
  * LAN addresses. Returns a function that stops answering.
  */
-export function advertiseRelay(port: number): () => void {
+export function advertiseRelay(port: number, localOnly = false): () => void {
     let mdns: ReturnType<typeof makeMdns>;
     try {
         mdns = makeMdns();
@@ -78,7 +78,7 @@ export function advertiseRelay(port: number): () => void {
         if (!(query.questions ?? []).some((question) => question.name.toLowerCase() === RELAY_SERVICE && ['PTR', 'ANY'].includes(String(question.type)))) {
             return;
         }
-        const addresses = ownAddresses().filter((address) => !isTailscaleAddress(address));
+        const addresses = ownAddresses().filter((address) => !isTailscaleAddress(address) && (!localOnly || isLocalNetworkAddress(address)));
         if (addresses.length === 0) {
             return;
         }

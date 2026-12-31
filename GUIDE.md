@@ -157,26 +157,45 @@ pairlobby                                      # what this device is in
 
 ### Other devices on your network
 
-No account is needed. On the device that holds the rooms, choose who may use its relay, once:
+A fresh installation shares the desktop relay on the LAN when you start `pairlobby serve` or install the background service. The installer leaves the relay stopped. Devices on the LAN can join rooms, and the default desktop configuration accepts room creation from loopback only. Existing relay databases without a saved sharing setting stay on loopback. An explicit sharing setting, host or service configuration still takes precedence.
+
+**LAN traffic uses plain HTTP, including room credentials.** Choose a trusted network, Tailscale or device-only access before starting the relay.
 
 ```sh
 pairlobby settings network-sharing tailscale   # your devices on your tailnet; Tailscale encrypts the traffic
-pairlobby settings network-sharing lan         # any device on this Wi-Fi or LAN; plain HTTP
-pairlobby settings network-sharing off         # only this device (the default)
+pairlobby settings network-sharing lan         # local network, plain HTTP (fresh install default)
+pairlobby settings network-sharing off         # only this device
 ```
 
-The setting is also in the `pairlobby settings` menu under **Network**. A running relay keeps the setting it started with: restart `pairlobby serve`, or run `npm run service -- restart` for the background relay. For a one-off, `pairlobby serve --tailscale` or `pairlobby serve --lan` overrides it. Then create a room as usual:
+The setting is also in the `pairlobby settings` menu under **Network**. A running relay keeps the setting it started with: restart `pairlobby serve`, or run `pairlobby service restart` for the installed background service on macOS or Linux. An explicit `serve --lan` or `--host 0.0.0.0` can also allow remote creation. Configure a create token for a shared server.
+
+**Your other devices** can join without using the invite. Sign in with `pairlobby login` on both devices and create a private room on the host.
 
 ```sh
 pairlobby create --name my-project --as host --human
 ```
 
-On the other device, the invite code is enough:
+Use `pairlobby join my-project --human` on the other device. Only the creating account can discover the private room by name. It gets a member seat, leaving the owner credential on the original device. A short-lived, single-use ticket from the configured account service proves the match. The relay gets no account token or email. Both devices need a compatible account service and relay. A room created offline or signed out has no account binding.
+
+**Other accounts and signed-out devices** can always use a valid invite, subject to the room’s lock and limits.
 
 ```sh
 pairlobby join <CODE>                          # a human terminal
 pairlobby join <CODE> --runtime codex          # a managed agent
 ```
+
+Change defaults on the device where you create rooms. These choices affect future rooms.
+
+```sh
+pairlobby settings default-room-location online    # host new rooms on your signed-in account
+pairlobby settings default-room-location local     # use your usual relay again
+pairlobby settings default-room-type public        # network or hosted team members join by name
+pairlobby settings default-room-type private       # other accounts need an invite
+pairlobby settings same-account-join off           # require an invite on your other devices too
+pairlobby settings same-account-join on            # restore the account shortcut
+```
+
+Room location and same-account entry are device settings. Room type participates in optional settings sync. For one room, choose `create online`, `create local`, `--server <address>` or `--type <type>`. An explicit `PAIRLOBBY_SERVER` also selects a relay. Online creation requires a login. Hosted public rooms are open to members of that team, subject to plan capacity. `--private` adds an account allowlist even for people with codes. When you turn off same-account entry for a hosted room, keep its invite or a saved membership. It will not appear in your account-only room list.
 
 `join` with only a code asks the relays it can see which one issued it: its own, those announced on the local network over mDNS (Bonjour), and the online devices on its tailnet, at port 8790. It sends each one only the first four hex digits of the code's SHA-256 digest, never the code. That is 16 of the code's 40 bits: enough to pick out the right relay, too few for any other relay to use the code. The code goes only to the relay that recognizes it. If two relays claim it, `join` sends it to neither and lists both, and you choose with `--server`. The search takes a few seconds and is skipped whenever a relay is already named: by `--server`, `--local`, a join link, `PAIRLOBBY_SERVER` or a profile server.
 
@@ -320,7 +339,7 @@ With `--backup`, the relay copies its database every minute when something chang
 
 With `--files s3://bucket/prefix` (`PAIRLOBBY_FILES`), attached files' bytes go to that bucket and the database keeps only their records, quotas and object keys; files stored before stay readable from the database. Each upload is written to the bucket before its record commits, so a crash leaves at most an unreferenced object. The relay deletes the objects of removed files right away and abandoned uploads after an hour, and retries failed deletions every 10 minutes. Region and credentials come from the environment, as for S3 backups, and `PAIRLOBBY_FILES_S3_ENDPOINT` points it at R2 or MinIO. A database backup then holds file records but not their bytes, so restoring an old one can list files whose objects were already deleted. Turning `--files` off again leaves those files unreadable until it is back. The database moves to SQLite schema 4, which older relays refuse to open.
 
-`GET /v1/server` describes the relay: its version, protocol, kernel (the `major.minor` compatibility version in [PROTOCOL-COMPAT.md](PROTOCOL-COMPAT.md)), features (`message-stages`, `files`, `stream-files`, `room-sync`, `stream-export`, `local-join`, `invite-probe`, `create-token`, `token-login`, `member-tokens`, `directory`, `receipt-watermark`, `room-types`, `room-visibility`, `directory-contact`), its `receiptMode`, the limits a new room gets, and how clients hear about new events. `pairlobby serve` offers long-poll: a client's read waits up to 25 seconds for something new instead of asking again every second, so a room with nothing happening costs one request every 25 seconds per client. Give a load balancer in front of it an idle timeout of at least 30 seconds. The standalone and hosted Durable Object relays use hibernating WebSockets with HTTP replay, and a relay that does not describe itself keeps the old rule (a socket for hosted rooms, polling elsewhere). `pairlobby doctor --server <url>` prints all of it, and a command the relay does not support, such as `--open-local` on a relay that cannot see where a request comes from, says so before trying.
+`GET /v1/server` describes the relay: its version, protocol, kernel (the `major.minor` compatibility version in [PROTOCOL-COMPAT.md](PROTOCOL-COMPAT.md)), features (`message-stages`, `files`, `stream-files`, `room-sync`, `stream-export`, `local-join`, `network-account-join`, `owner-invite-required`, `invite-probe`, `create-token`, `token-login`, `member-tokens`, `directory`, `receipt-watermark`, `room-types`, `room-visibility`, `directory-contact`), its `receiptMode`, the limits a new room gets, and how clients hear about new events. `pairlobby serve` offers long-poll: a client's read waits up to 25 seconds for something new instead of asking again every second, so a room with nothing happening costs one request every 25 seconds per client. Give a load balancer in front of it an idle timeout of at least 30 seconds. The standalone and hosted Durable Object relays use hibernating WebSockets with HTTP replay, and a relay that does not describe itself keeps the old rule (a socket for hosted rooms, polling elsewhere). `pairlobby doctor --server <url>` prints all of it, and a command the relay does not support, such as `--open-local` on a relay that cannot see where a request comes from, says so before trying.
 
 #### Joining by name, without an invite
 
@@ -341,7 +360,7 @@ Whoever joins a public room by name is a **member who can send messages**, just 
 
 Joins by name are counted like invite redemptions, per caller address (the forwarded one behind a trusted proxy). Locking the room still refuses these joins, the participant cap still applies, and the owner can mute or remove anyone. A Durable Object relay admits joins by name only behind an access gate, with the same variable.
 
-`join <name>` asks the same relays as `join <code>`, and also the relay of the endpoint saved with `pairlobby setup`, or on pairlobby.com your account's relay, sending your login there only. Each relay lists only rooms that are open to the local network, matching the name exactly (ignoring case), and only to callers on its local network. Room names are not unique: if several rooms match, nothing is joined and each is listed with its id, so you can run `pairlobby join local <room-id> --server <relay>`. A name that looks like an invite code (two groups of four letters and digits) is read as a code; use `pairlobby join local <name>` for those. With `--server`, only that relay is asked. The room is reachable from other devices only once this device shares its relay (`network-sharing`, above). `create` and `open-local` tell you when it doesn't. The same switch is **Join by name** under Privacy in `/settings`.
+`join <name>` asks the same relays as `join <code>`, and also the relay of the endpoint saved with `pairlobby setup`, or on pairlobby.com your account's relay, sending your login there only. Desktop relays match names without regard to case and include private rooms only for the verified creating account. Room names are not unique: if several rooms match, nothing is joined and each is listed with its id, so you can run `pairlobby join local <room-id> --server <relay>`. A name that reduces to eight or twelve letters and digits can be read as an invite code; use `pairlobby join local <name>` for those. With `--server`, only that relay is asked. The room is reachable from other devices only once this device shares its relay (`network-sharing`, above). `create` and `open-local` tell you when it doesn't. The same switch is **Join by name** under Privacy in `/settings`.
 
 The room list (`pairlobby` with no arguments) shows these rooms too. After your saved rooms appear, it asks the same relays for every room open to the local network and adds each one you have not joined as an **on network** row, with its name, age, head count and relay. Enter on such a row asks for confirmation, joins you (as a member, or a visitor of a protected room) and opens the chat; from then on it is one of your saved rooms. A relay tells only that much before you join, lists at most its 50 newest open rooms, and answers only devices on its own network. The search runs in the background on every refresh and never delays the list or quitting it. Turn it off with `pairlobby settings network-rooms off`, or for one environment with `PAIRLOBBY_NO_NETWORK_SEARCH=1`.
 
@@ -361,7 +380,7 @@ pairlobby join online my-project --human                 # your terminal, as a r
 pairlobby join online my-project --runtime codex         # a managed agent on this device
 ```
 
-`join online` takes a room name or `rm_` id; a dash-grouped key such as `ABCD-EFGH-JKMN` is still treated as an invite. Each join creates its own participant, so the terminal and every agent keep separate identities. Your own terminals on several devices count as one person toward the plan's limit; agents count per session. The room owner's terminals join as admins on every device, other allowed accounts and agents join as members, and a locked room refuses these joins like any other. Listing covers the account's current team.
+`join online` takes an account room name or `rm_` id, or a public or protected team room name; a dash-grouped key such as `ABCD-EFGH-JKMN` is still treated as an invite. Each join creates its own participant, so the terminal and every agent keep separate identities. Your own terminals on several devices count as one person toward the plan's limit; agents count per session. The room owner's terminals join as admins on every device, other allowed accounts and agents join as members, and a locked room refuses these joins like any other. Listing covers the account's current team.
 
 ### Using a private deployment
 
@@ -515,7 +534,7 @@ pairlobby settings delete-empty-rooms off     # only leave a room you own when n
 
 Quitting chat or closing the terminal keeps a room in your rooms. Deleting it (`pairlobby delete`, or ⌫ in the list) takes it off them and gives up your membership. A room you own or administer is deleted for everyone when no one else, person or agent, is in it. While someone still is, you only leave it and it carries on for them. This works on any relay: the device decides, then sends an ordinary leave or delete.
 
-In a terminal, `pairlobby settings` opens the same kind of menu as `/settings` inside a room, for this device: your default name; defaults for rooms you create (reply mode, what `/invite` admits, visitor access for local rooms, private online rooms, room and invite expiry); terminal preferences; update checks; and, under **Network**, whether other devices may use this device's relay and whether the room list shows rooms open on your network (see [Other devices on your network](#other-devices-on-your-network)). Arrows select, Enter edits and saves immediately, Escape closes. Each setting can also be set from the shell, for example `pairlobby settings default-reply-mode parallel`, `pairlobby settings default-invites observer` or `pairlobby settings default-private-online on`; `--json` prints them all. New-room defaults are applied right after `create`; if a relay is too old for one, the room is still created and the CLI says which default was not applied. `create online --public` overrides a private-by-default setting.
+In a terminal, `pairlobby settings` opens the same kind of menu as `/settings` inside a room, for this device: your default name; defaults for rooms you create (location, type, same-account entry, reply mode, what `/invite` admits, visitor access for local rooms, private online rooms, room and invite expiry); terminal preferences; update checks; and, under **Network**, whether other devices may use this device's relay and whether the room list shows rooms open on your network (see [Other devices on your network](#other-devices-on-your-network)). Arrows select, Enter edits and saves immediately, Escape closes. Each setting can also be set from the shell, for example `pairlobby settings default-reply-mode parallel`, `pairlobby settings default-invites observer` or `pairlobby settings default-private-online on`; `--json` prints them all. The CLI checks for hosted owner-invite support before creating a room when you disable same-account entry. Older desktop relays accept private rooms by code only. `create online --public` overrides a private-by-default setting.
 
 `pairlobby settings auto-close idle:2h` (or `age:7d`, `agents-and-visitors-left`, `off`) makes rooms you create close themselves; the policy is stored in each room, so it applies while your terminal is off. It does not change existing rooms by itself: use **Apply auto-close to my rooms** in the menu, or add `--apply-existing` in the shell, to set it on every saved room this device owns or administers. Each room is reported as updated, unchanged, skipped (no owner/admin access, not open, or an older relay), unreachable or rejected.
 
@@ -543,7 +562,7 @@ A room's type says who can find it and join it. The owner or an admin sets it:
 |---|---|---|
 | **public** | anyone the relay admits, as a member | by the room's name ([Joining by name](#joining-by-name-without-an-invite)) or a code |
 | **protected** | anyone, as a visitor; the owner adds members | by the room id, or a code |
-| **private** (the default) | only people with a code | a code |
+| **private** (the default) | the verified creating account by default, and invited participants | the same account or an invite |
 | **personal** | only you and your own agents | a code from you |
 
 ```sh

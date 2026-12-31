@@ -3,7 +3,7 @@
 Every relay reports its kernel version in `GET /v1/server`:
 
 ```json
-{"protocol": 1, "kernel": "1.0", "features": ["..."]}
+{"protocol": 1, "kernel": "1.1", "features": ["..."]}
 ```
 
 `pairlobby doctor` prints it next to the CLI's own.
@@ -15,6 +15,12 @@ Every relay reports its kernel version in `GET /v1/server`:
 - **Major** is the protocol version (`PROTOCOL_VERSION`). A new major is a breaking change: old clients and relays stop talking to new ones.
 - **Minor** goes up with every change a client or relay can see on the wire: a new route, field, event type, feature flag or limit, or a change in what an existing one means.
 - Package versions are separate. A CLI-only release does not move the kernel.
+
+## Kernel 1.1
+
+A desktop relay advertising `network-account-join` includes a `networkRelayId`. A client can supply a single-use `x-pairlobby-network-ticket` on room creation, local listing and local join. Only a verified request can list the creator’s private rooms. Clients without a ticket see the previous public and protected results. Older relays continue to accept ordinary invitations.
+
+Hosted relays can advertise `owner-invite-required` to support `sameAccountJoin: false` at creation. A client requiring that setting must check for support before creating a room.
 
 ## What is supported
 

@@ -3,7 +3,7 @@
 //! failure came from local validation or from the server.
 
 import {sha256} from '@noble/hashes/sha2.js';
-import {FileId, FileRetentionRequest} from '@pairlobby/protocol';
+import {FileId, FileRetentionRequest, NETWORK_TICKET_HEADER, networkTicketScope} from '@pairlobby/protocol';
 import {ABSOLUTE_MAX_FILE_BYTES, ExportStreamRecord, FILE_SIZE_HEADER, MAX_EVENT_WAIT_MS, PROTOCOL_VERSION, PROTOCOL_VERSION_HEADER, ProtocolError, RoomTransferRecord, ServerDescription, ServerFrame, TransferDigest, newCredential, newId} from '@pairlobby/protocol';
 import type {
     AdapterCapabilities,
@@ -23,6 +23,7 @@ import type {
     TurnQueue,
     RequestPage,
     CreateInviteResponse,
+    CreateRoomResponse,
     ErrorCode,
     ExportResponse,
     ListFilesResponse,
@@ -53,7 +54,17 @@ import type {
 type RawUpload = {body: Uint8Array<ArrayBuffer> | ReadableStream<Uint8Array>; contentType: string; size: number};
 type StreamingRequestInit = RequestInit & {duplex?: 'half'};
 export type StreamUpload = {name: string; body: ReadableStream<Uint8Array>; size: number; mediaType?: string; retention?: FileRetentionRequest};
-type RoomAccountAccess = {private: boolean; allowedAccounts: string[]};
+export type NetworkTicketIssuer = (relayId: string, scope: string) => Promise<string | undefined>;
+
+/** Only a relay announcing support can receive a single-use proof. It cannot choose the issuer. */
+export async function networkTicketFor(info: ServerDescription | null, issue: NetworkTicketIssuer, path: string, body?: string): Promise<string | undefined> {
+    if (!info?.features?.includes('network-account-join') || !info.networkRelayId) {
+        return undefined;
+    }
+    return issue(info.networkRelayId, await networkTicketScope(path, body));
+}
+
+type RoomAccountAccess = {private: boolean; allowedAccounts: string[]; sameAccountJoin?: boolean};
 export type RoomAccountRestrictions = {private: boolean; accounts: string[]; preserveAllowlistSupported?: boolean};
 
 type InviteAttempt = {attemptId: string; participantCredential: string};
@@ -85,6 +96,7 @@ export interface ClientIdentity {
 }
 
 export interface CreatedRoom {
+    networkAccountJoin?: boolean;
     roomId: string;
     participantId: string;
     controllerCredential: string;
@@ -133,7 +145,7 @@ export class PairLobbyClient {
     /** Cancels a held read or a poll sleep in progress, so `closeLive` wakes every kind of wait. */
     private liveWait = new AbortController();
 
-    constructor(serverUrl: string, private readonly accountToken?: string, private readonly signal?: AbortSignal) {
+    constructor(serverUrl: string, private readonly accountToken?: string, private readonly signal?: AbortSignal, private readonly issueTicket?: NetworkTicketIssuer) {
         this.serverUrl = serverUrl.replace(/\/+$/, '');
     }
 
@@ -141,7 +153,7 @@ export class PairLobbyClient {
         // Both credentials are generated here, so a lost response never strands a secret the caller does not hold.
         const controllerCredential = newCredential('controller');
         const participantCredential = newCredential('participant');
-        const body = await this.call<{room: RoomSnapshot; participantId: string; invite: CreatedRoom['invite']}>('POST', '/v1/rooms', null, {
+        const body = await this.call<CreateRoomResponse>('POST', '/v1/rooms', null, {
             name,
             controllerCredential,
             participantCredential,
@@ -151,7 +163,7 @@ export class PairLobbyClient {
             ...(type ? {type} : {}),
             ...(visibility ? {visibility} : {})
         });
-        return {roomId: body.room.roomId, participantId: body.participantId, controllerCredential, participantCredential, invite: body.invite, room: body.room};
+        return {roomId: body.room.roomId, participantId: body.participantId, controllerCredential, participantCredential, invite: body.invite, room: body.room, ...(body.networkAccountJoin ? {networkAccountJoin: true} : {})};
     }
 
     /** `attemptId` and the credential must be reused across retries, or a crashed join forks a second membership. */
@@ -676,7 +688,19 @@ export class PairLobbyClient {
         try {
             // Without a name the relay lists them all; one that predates listing answers 400, hence null.
             // On a relay with personal tokens, the login decides which rooms are listed.
-            const response = await fetch(`${this.serverUrl}/v1/rooms/local${name === undefined ? '' : `?name=${encodeURIComponent(name)}`}`, {headers: {[PROTOCOL_VERSION_HEADER]: String(PROTOCOL_VERSION), ...(this.accountToken ? {'x-pairlobby-account-token': this.accountToken} : {})}, redirect: 'error', signal: AbortSignal.timeout(timeoutMs)});
+            const path = `/v1/rooms/local${name === undefined ? '' : `?name=${encodeURIComponent(name)}`}`;
+            const headers = new Headers({[PROTOCOL_VERSION_HEADER]: String(PROTOCOL_VERSION)});
+            if (this.accountToken) {
+                headers.set('x-pairlobby-account-token', this.accountToken);
+            }
+            if (this.issueTicket) {
+                const requestUrl = new URL(this.serverUrl + path);
+                const ticket = await networkTicketFor(await this.describe(), this.issueTicket, requestUrl.pathname + requestUrl.search);
+                if (ticket) {
+                    headers.set(NETWORK_TICKET_HEADER, ticket);
+                }
+            }
+            const response = await fetch(this.serverUrl + path, {headers, redirect: 'error', signal: AbortSignal.timeout(timeoutMs)});
             if (!response.ok) {
                 return null;
             }
@@ -976,8 +1000,15 @@ export class PairLobbyClient {
         if (this.accountToken && ((method === 'POST' && (path === '/v1/rooms' || path === '/v1/invites/redeem' || path.endsWith('/account-join') || path.endsWith('/invitations') || path.endsWith('/local-join'))) || path.startsWith('/v1/directory'))) {
             headers.set('x-pairlobby-account-token', this.accountToken);
         }
-        if (body !== undefined) {
+        const encoded = body === undefined ? undefined : JSON.stringify(body);
+        if (encoded !== undefined) {
             headers.set('content-type', 'application/json');
+        }
+        if (this.issueTicket && method === 'POST' && (path === '/v1/rooms' || path.endsWith('/local-join'))) {
+            const ticket = await networkTicketFor(await this.describe(), this.issueTicket, path, encoded);
+            if (ticket) {
+                headers.set(NETWORK_TICKET_HEADER, ticket);
+            }
         }
 
         let response: Response;
@@ -987,7 +1018,7 @@ export class PairLobbyClient {
                 headers,
                 redirect: 'error',
                 signal: AbortSignal.any([...(this.signal ? [this.signal] : []), ...(cancelled ? [cancelled] : []), AbortSignal.timeout(timeoutMs ?? (path.endsWith('/export') ? 60_000 : 15_000))]),
-                ...(body === undefined ? {} : {body: JSON.stringify(body)})
+                ...(encoded === undefined ? {} : {body: encoded})
             });
         } catch (error) {
             // An untrusted certificate is not an outage: retrying will not help, and the person needs to know which it is.

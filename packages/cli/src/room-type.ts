@@ -16,15 +16,19 @@ export const ROOM_USAGE = 'pairlobby room <room> type [public|protected|private|
 
 export type RoomCommandOptions = {words: string[]; session?: string | undefined; json: boolean};
 
-export type CreateTypeOptions = {type?: string | undefined; openLocal: boolean; online: boolean; settings: Settings};
+export type CreateTypeOptions = {type?: string | undefined; openLocal: boolean; online: boolean; restricted?: boolean; settings: Settings};
 
-/** The type a new room asks for: the flag, else `--open-local`, else the device's default room type. Online rooms keep their own privacy. */
-export function createType({type, openLocal, online, settings}: CreateTypeOptions): RoomType | undefined {
+/** Online rooms without a team-visible type keep the account service's existing invite policy. */
+export function createType({type, openLocal, online, restricted, settings}: CreateTypeOptions): RoomType | undefined {
     if (online) {
-        if (type !== undefined) {
-            throw new UsageError('--type applies to rooms on your own relay; online rooms use --private or --public');
+        const chosen = type === undefined ? settings.defaultRoomType : parseRoomType(type);
+        if (restricted && (chosen === 'public' || chosen === 'protected')) {
+            if (type !== undefined) {
+                throw new UsageError(`--private cannot be combined with --type ${chosen}`);
+            }
+            return undefined;
         }
-        return undefined;
+        return type === undefined && chosen === 'private' ? undefined : chosen;
     }
     if (type !== undefined) {
         const parsed = parseRoomType(type);

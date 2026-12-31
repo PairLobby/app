@@ -50,7 +50,7 @@ test('test_setting_values_accept_short_names_and_reject_others', () => {
 
 test('test_network_sharing_takes_off_tailscale_or_lan_and_says_to_restart', async () => {
     const sharing = SETTING_KEYS['network-sharing']!;
-    expect(DEFAULT_SETTINGS.relayNetwork).toBe('off');
+    expect(DEFAULT_SETTINGS.relayNetwork).toBe('lan');
     expect(parseSettingValue('network-sharing', sharing, 'Tailscale')).toBe('tailscale');
     expect(() => parseSettingValue('network-sharing', sharing, 'everyone')).toThrow('off or tailscale or lan');
     const {stderr} = await execute(process.execPath, [resolve('packages/cli/dist/main.js'), 'settings', 'network-sharing', 'lan'], {env: {...process.env, PAIRLOBBY_DATA_DIR: join(directory, 'client'), PAIRLOBBY_NO_UPDATE_CHECK: '1'}, timeout: 15_000});
@@ -113,6 +113,18 @@ test('test_new_rooms_start_with_this_devices_defaults', async () => {
     expect((await client.turnQueue(created.roomId, credential)).mode).toBe('parallel');
     // A device that never chose a room type keeps the protected rooms its visitor access gave it.
     expect(store.settings()).toEqual({...DEFAULT_SETTINGS, defaultRoomType: 'protected', defaultTurnMode: 'parallel', defaultInviteRole: 'guest', defaultGuestAccess: 'open_to_guests', defaultAutoClose: 'idle:2h'});
+});
+
+test('room destination and same-account entry are separate from public admission', async () => {
+    const store = new LocalStore(join(directory, 'client'));
+    expect(store.settings()).toMatchObject({relayNetwork: 'lan', defaultRoomLocation: 'local', defaultRoomType: 'private', sameAccountJoin: true});
+    await cli(['settings', 'default-room-location', 'online']);
+    await cli(['settings', 'same-account-join', 'off']);
+    expect(store.settings()).toMatchObject({defaultRoomLocation: 'online', sameAccountJoin: false, defaultRoomType: 'private'});
+    const created = JSON.parse(await cli(['create', '--name', 'override', '--as', 'owner', '--human', '--server', server.url, '--json'])) as CreatedJson;
+    expect(store.room(created.roomId)?.serverUrl).toBe(server.url);
+    expect(store.resetSettings()).toMatchObject({defaultRoomLocation: 'local', sameAccountJoin: true});
+    expect(store.settings()).toEqual(DEFAULT_SETTINGS);
 });
 
 test('test_new_rooms_get_the_default_room_type_unless_type_is_given', async () => {

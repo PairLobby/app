@@ -1,3 +1,4 @@
+import {randomBytes} from 'node:crypto';
 import * as sqlite from 'node:sqlite';
 import {DatabaseSync} from 'node:sqlite';
 import {SqliteStore} from '@pairlobby/sqlite';
@@ -43,6 +44,16 @@ export class SqliteRoomStore extends SqliteStore {
             }
         }, options);
         this.database = database;
+    }
+
+    /** Audience for account tickets. The same LAN room stays accessible after a restart. */
+    networkRelayId(): string {
+        this.database.prepare("INSERT OR IGNORE INTO meta (key,value) VALUES ('network_relay_id',?)").run(randomBytes(32).toString('hex'));
+        const id = this.database.prepare("SELECT value FROM meta WHERE key='network_relay_id'").get()?.['value'];
+        if (typeof id !== 'string' || !/^[0-9a-f]{64}$/.test(id)) {
+            throw new Error('Invalid network relay identifier');
+        }
+        return id;
     }
 
     close(): void {

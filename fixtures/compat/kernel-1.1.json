@@ -1,0 +1,619 @@
+{
+    "kernel": "1.1",
+    "responses": [
+        {
+            "schema": "ServerDescription",
+            "method": "GET",
+            "route": "/v1/server",
+            "body": {
+                "protocol": 1,
+                "kernel": "1.1",
+                "shareUrls": [
+                    "http://relay.example.com"
+                ],
+                "discoverable": false,
+                "features": [
+                    "message-stages",
+                    "files",
+                    "stream-files",
+                    "file-retention",
+                    "file-cleanup",
+                    "local-join",
+                    "invite-probe",
+                    "receipt-watermark",
+                    "room-types",
+                    "room-sync",
+                    "stream-export"
+                ],
+                "transport": {
+                    "live": "long-poll",
+                    "maxWaitMs": 25000
+                },
+                "limits": {
+                    "maxParticipants": 32,
+                    "maxEventPayloadBytes": 32768,
+                    "maxRetainedEvents": 40000,
+                    "maxRetainedEventBytes": 33554432,
+                    "maxFileBytes": 99614720,
+                    "maxRetainedFileBytes": 536870912
+                },
+                "receiptMode": "both"
+            }
+        },
+        {
+            "schema": "CreateRoomResponse",
+            "method": "POST",
+            "route": "/v1/rooms",
+            "body": {
+                "room": {
+                    "roomId": "rm_5FYZ0638K8SJEAMS8VVFFWCVAK",
+                    "stateRevision": 1,
+                    "requestRevision": 0,
+                    "snapshotRevision": 0,
+                    "turnRevision": 0,
+                    "syncSupported": true,
+                    "messageReceiptScope": "members",
+                    "messageStagesSupported": true,
+                    "requestRecoverySupported": true,
+                    "requestResolutionSupported": true,
+                    "providerWaitSupported": true,
+                    "rejoinSupported": true,
+                    "renameSelfSupported": true,
+                    "inviteRoleSupported": true,
+                    "autoCloseSupported": true,
+                    "interruptSupported": true,
+                    "adminRolesSupported": true,
+                    "permissionsSupported": true,
+                    "quotedMessagesSupported": true,
+                    "groupTurnsSupported": true,
+                    "workingStatusSupported": true,
+                    "turnMode": "sequential",
+                    "name": "compat fixtures",
+                    "lifecycle": "open",
+                    "locked": false,
+                    "createdAt": 1798687269538,
+                    "expiresAt": null,
+                    "closedAt": null,
+                    "lastMessageAt": null,
+                    "autoCloseArmed": false,
+                    "autoCloseAt": null,
+                    "controlRevision": 0,
+                    "latestSeq": 1,
+                    "earliestSeq": 1,
+                    "participants": [
+                        {
+                            "participantId": "pt_354GZV4DWEH6ATV04R5DTVBM14",
+                            "displayName": "owner",
+                            "kind": "human",
+                            "role": "member",
+                            "capabilities": null,
+                            "joinedAt": 1798687269538,
+                            "revoked": false,
+                            "left": false,
+                            "paused": false,
+                            "muted": false,
+                            "controlRevision": 0,
+                            "acknowledgedOutcome": null,
+                            "acknowledgedRevision": 0,
+                            "interruptRequested": false
+                        }
+                    ],
+                    "policy": {
+                        "joinPolicy": "invite_only",
+                        "inviteRole": "member",
+                        "maxParticipants": 32,
+                        "maxEventPayloadBytes": 32768,
+                        "maxRetainedEventBytes": 33554432,
+                        "maxRetainedEvents": 40000,
+                        "roomLifetimeMs": null,
+                        "inviteLifetimeMs": null,
+                        "exportWindowMs": 86400000,
+                        "connectTicketLifetimeMs": 30000
+                    },
+                    "filesSupported": true,
+                    "fileDeletionSupported": true,
+                    "moveSupported": true,
+                    "receiptMode": "both"
+                },
+                "participantId": "pt_354GZV4DWEH6ATV04R5DTVBM14",
+                "invite": {
+                    "code": "PHVT-Z8PV",
+                    "expiresAt": null,
+                    "reusable": true
+                }
+            }
+        },
+        {
+            "schema": "CreateInviteResponse",
+            "method": "POST",
+            "route": "/v1/rooms/:id/invites",
+            "body": {
+                "code": "58FM-7ENV",
+                "expiresAt": null,
+                "reusable": true
+            }
+        },
+        {
+            "schema": "RedeemInviteResponse",
+            "method": "POST",
+            "route": "/v1/invites/redeem",
+            "body": {
+                "roomId": "rm_5FYZ0638K8SJEAMS8VVFFWCVAK",
+                "participantId": "pt_KBCTD18TPCF7WBXS5S0GB5YVXA",
+                "role": "member",
+                "room": {
+                    "roomId": "rm_5FYZ0638K8SJEAMS8VVFFWCVAK",
+                    "stateRevision": 5,
+                    "requestRevision": 0,
+                    "snapshotRevision": 1,
+                    "turnRevision": 0,
+                    "syncSupported": true,
+                    "messageReceiptScope": "members",
+                    "messageStagesSupported": true,
+                    "requestRecoverySupported": true,
+                    "requestResolutionSupported": true,
+                    "providerWaitSupported": true,
+                    "rejoinSupported": true,
+                    "renameSelfSupported": true,
+                    "inviteRoleSupported": true,
+                    "autoCloseSupported": true,
+                    "interruptSupported": true,
+                    "adminRolesSupported": true,
+                    "permissionsSupported": true,
+                    "quotedMessagesSupported": true,
+                    "groupTurnsSupported": true,
+                    "workingStatusSupported": true,
+                    "turnMode": "sequential",
+                    "name": "compat fixtures",
+                    "lifecycle": "open",
+                    "locked": false,
+                    "createdAt": 1798687269538,
+                    "expiresAt": null,
+                    "closedAt": null,
+                    "lastMessageAt": null,
+                    "autoCloseArmed": true,
+                    "autoCloseAt": null,
+                    "controlRevision": 0,
+                    "latestSeq": 2,
+                    "earliestSeq": 1,
+                    "participants": [
+                        {
+                            "participantId": "pt_354GZV4DWEH6ATV04R5DTVBM14",
+                            "displayName": "owner",
+                            "kind": "human",
+                            "role": "member",
+                            "capabilities": null,
+                            "joinedAt": 1798687269538,
+                            "revoked": false,
+                            "left": false,
+                            "paused": false,
+                            "muted": false,
+                            "controlRevision": 0,
+                            "acknowledgedOutcome": null,
+                            "acknowledgedRevision": 0,
+                            "interruptRequested": false
+                        },
+                        {
+                            "participantId": "pt_KBCTD18TPCF7WBXS5S0GB5YVXA",
+                            "displayName": "agent",
+                            "kind": "agent",
+                            "role": "member",
+                            "capabilities": null,
+                            "joinedAt": 1798687269545,
+                            "revoked": false,
+                            "left": false,
+                            "paused": false,
+                            "muted": false,
+                            "controlRevision": 0,
+                            "acknowledgedOutcome": null,
+                            "acknowledgedRevision": 0,
+                            "interruptRequested": false
+                        }
+                    ],
+                    "policy": {
+                        "joinPolicy": "invite_only",
+                        "inviteRole": "member",
+                        "maxParticipants": 32,
+                        "maxEventPayloadBytes": 32768,
+                        "maxRetainedEventBytes": 33554432,
+                        "maxRetainedEvents": 40000,
+                        "roomLifetimeMs": null,
+                        "inviteLifetimeMs": null,
+                        "exportWindowMs": 86400000,
+                        "connectTicketLifetimeMs": 30000
+                    },
+                    "filesSupported": true,
+                    "fileDeletionSupported": true,
+                    "moveSupported": true,
+                    "receiptMode": "both"
+                }
+            }
+        },
+        {
+            "schema": "SendEventResponse",
+            "method": "POST",
+            "route": "/v1/rooms/:id/events",
+            "body": {
+                "event": {
+                    "protocolVersion": 1,
+                    "roomId": "rm_5FYZ0638K8SJEAMS8VVFFWCVAK",
+                    "seq": 3,
+                    "eventId": "ev_TVTD6R5W86SF7FB9V5VMART0FY",
+                    "senderId": "pt_354GZV4DWEH6ATV04R5DTVBM14",
+                    "idempotencyKey": "ev_859FMANCWJPHF81Q8YG888RE27",
+                    "recipientId": "pt_KBCTD18TPCF7WBXS5S0GB5YVXA",
+                    "replyTo": null,
+                    "at": 1798687269547,
+                    "type": "message",
+                    "payload": {
+                        "text": "Please review the change.",
+                        "priority": "normal"
+                    }
+                },
+                "deduplicated": false
+            }
+        },
+        {
+            "schema": "SendEventResponse",
+            "method": "POST",
+            "route": "/v1/rooms/:id/events",
+            "body": {
+                "event": {
+                    "protocolVersion": 1,
+                    "roomId": "rm_5FYZ0638K8SJEAMS8VVFFWCVAK",
+                    "seq": 4,
+                    "eventId": "ev_STQ5GQAAFDTH7T08B3G2RFX2GS",
+                    "senderId": "pt_KBCTD18TPCF7WBXS5S0GB5YVXA",
+                    "idempotencyKey": "ev_NZ9YKJ1YE82M3BR5R58SZ4W9NN",
+                    "recipientId": null,
+                    "replyTo": null,
+                    "at": 1798687269549,
+                    "type": "message",
+                    "payload": {
+                        "text": "Reviewed, no findings.",
+                        "priority": "normal"
+                    }
+                },
+                "deduplicated": false
+            }
+        },
+        {
+            "schema": "ReadEventsResponse",
+            "method": "GET",
+            "route": "/v1/rooms/:id/events",
+            "body": {
+                "events": [
+                    {
+                        "protocolVersion": 1,
+                        "roomId": "rm_5FYZ0638K8SJEAMS8VVFFWCVAK",
+                        "seq": 1,
+                        "eventId": "ev_ZBHST1V7M4VP7016G64J0AAXZE",
+                        "senderId": "pt_354GZV4DWEH6ATV04R5DTVBM14",
+                        "idempotencyKey": null,
+                        "recipientId": null,
+                        "replyTo": null,
+                        "at": 1798687269538,
+                        "type": "participant.joined",
+                        "payload": {
+                            "participantId": "pt_354GZV4DWEH6ATV04R5DTVBM14",
+                            "displayName": "owner",
+                            "kind": "human",
+                            "role": "member"
+                        }
+                    },
+                    {
+                        "protocolVersion": 1,
+                        "roomId": "rm_5FYZ0638K8SJEAMS8VVFFWCVAK",
+                        "seq": 2,
+                        "eventId": "ev_TEAX8YC0HYK9SARVSCXTF48WYB",
+                        "senderId": "pt_KBCTD18TPCF7WBXS5S0GB5YVXA",
+                        "idempotencyKey": null,
+                        "recipientId": null,
+                        "replyTo": null,
+                        "at": 1798687269545,
+                        "type": "participant.joined",
+                        "payload": {
+                            "participantId": "pt_KBCTD18TPCF7WBXS5S0GB5YVXA",
+                            "displayName": "agent",
+                            "kind": "agent",
+                            "role": "member"
+                        }
+                    },
+                    {
+                        "protocolVersion": 1,
+                        "roomId": "rm_5FYZ0638K8SJEAMS8VVFFWCVAK",
+                        "seq": 3,
+                        "eventId": "ev_TVTD6R5W86SF7FB9V5VMART0FY",
+                        "senderId": "pt_354GZV4DWEH6ATV04R5DTVBM14",
+                        "idempotencyKey": "ev_859FMANCWJPHF81Q8YG888RE27",
+                        "recipientId": "pt_KBCTD18TPCF7WBXS5S0GB5YVXA",
+                        "replyTo": null,
+                        "at": 1798687269547,
+                        "type": "message",
+                        "payload": {
+                            "text": "Please review the change.",
+                            "priority": "normal"
+                        }
+                    },
+                    {
+                        "protocolVersion": 1,
+                        "roomId": "rm_5FYZ0638K8SJEAMS8VVFFWCVAK",
+                        "seq": 4,
+                        "eventId": "ev_STQ5GQAAFDTH7T08B3G2RFX2GS",
+                        "senderId": "pt_KBCTD18TPCF7WBXS5S0GB5YVXA",
+                        "idempotencyKey": "ev_NZ9YKJ1YE82M3BR5R58SZ4W9NN",
+                        "recipientId": null,
+                        "replyTo": null,
+                        "at": 1798687269549,
+                        "type": "message",
+                        "payload": {
+                            "text": "Reviewed, no findings.",
+                            "priority": "normal"
+                        }
+                    }
+                ],
+                "earliestSeq": 1,
+                "latestSeq": 4,
+                "hasMore": false
+            }
+        },
+        {
+            "schema": "RoomSnapshot",
+            "method": "GET",
+            "route": "/v1/rooms/:id",
+            "body": {
+                "roomId": "rm_5FYZ0638K8SJEAMS8VVFFWCVAK",
+                "stateRevision": 7,
+                "requestRevision": 1,
+                "snapshotRevision": 1,
+                "turnRevision": 0,
+                "syncSupported": true,
+                "messageReceiptScope": "members",
+                "messageStagesSupported": true,
+                "requestRecoverySupported": true,
+                "requestResolutionSupported": true,
+                "providerWaitSupported": true,
+                "rejoinSupported": true,
+                "renameSelfSupported": true,
+                "inviteRoleSupported": true,
+                "autoCloseSupported": true,
+                "interruptSupported": true,
+                "adminRolesSupported": true,
+                "permissionsSupported": true,
+                "quotedMessagesSupported": true,
+                "groupTurnsSupported": true,
+                "workingStatusSupported": true,
+                "turnMode": "sequential",
+                "name": "compat fixtures",
+                "lifecycle": "open",
+                "locked": false,
+                "createdAt": 1798687269538,
+                "expiresAt": null,
+                "closedAt": null,
+                "lastMessageAt": 1798687269549,
+                "autoCloseArmed": true,
+                "autoCloseAt": null,
+                "controlRevision": 0,
+                "latestSeq": 4,
+                "earliestSeq": 1,
+                "participants": [
+                    {
+                        "participantId": "pt_354GZV4DWEH6ATV04R5DTVBM14",
+                        "displayName": "owner",
+                        "kind": "human",
+                        "role": "member",
+                        "capabilities": null,
+                        "joinedAt": 1798687269538,
+                        "revoked": false,
+                        "left": false,
+                        "paused": false,
+                        "muted": false,
+                        "controlRevision": 0,
+                        "acknowledgedOutcome": null,
+                        "acknowledgedRevision": 0,
+                        "interruptRequested": false
+                    },
+                    {
+                        "participantId": "pt_KBCTD18TPCF7WBXS5S0GB5YVXA",
+                        "displayName": "agent",
+                        "kind": "agent",
+                        "role": "member",
+                        "capabilities": null,
+                        "joinedAt": 1798687269545,
+                        "revoked": false,
+                        "left": false,
+                        "paused": false,
+                        "muted": false,
+                        "controlRevision": 0,
+                        "acknowledgedOutcome": null,
+                        "acknowledgedRevision": 0,
+                        "interruptRequested": false
+                    }
+                ],
+                "policy": {
+                    "joinPolicy": "invite_only",
+                    "inviteRole": "member",
+                    "maxParticipants": 32,
+                    "maxEventPayloadBytes": 32768,
+                    "maxRetainedEventBytes": 33554432,
+                    "maxRetainedEvents": 40000,
+                    "roomLifetimeMs": null,
+                    "inviteLifetimeMs": null,
+                    "exportWindowMs": 86400000,
+                    "connectTicketLifetimeMs": 30000
+                },
+                "filesSupported": true,
+                "fileDeletionSupported": true,
+                "moveSupported": true,
+                "receiptMode": "both"
+            }
+        },
+        {
+            "schema": "ExportResponse",
+            "method": "GET",
+            "route": "/v1/rooms/:id/export",
+            "body": {
+                "room": {
+                    "roomId": "rm_5FYZ0638K8SJEAMS8VVFFWCVAK",
+                    "stateRevision": 7,
+                    "requestRevision": 1,
+                    "snapshotRevision": 1,
+                    "turnRevision": 0,
+                    "syncSupported": true,
+                    "messageReceiptScope": "members",
+                    "messageStagesSupported": true,
+                    "requestRecoverySupported": true,
+                    "requestResolutionSupported": true,
+                    "providerWaitSupported": true,
+                    "rejoinSupported": true,
+                    "renameSelfSupported": true,
+                    "inviteRoleSupported": true,
+                    "autoCloseSupported": true,
+                    "interruptSupported": true,
+                    "adminRolesSupported": true,
+                    "permissionsSupported": true,
+                    "quotedMessagesSupported": true,
+                    "groupTurnsSupported": true,
+                    "workingStatusSupported": true,
+                    "turnMode": "sequential",
+                    "name": "compat fixtures",
+                    "lifecycle": "open",
+                    "locked": false,
+                    "createdAt": 1798687269538,
+                    "expiresAt": null,
+                    "closedAt": null,
+                    "lastMessageAt": 1798687269549,
+                    "autoCloseArmed": true,
+                    "autoCloseAt": null,
+                    "controlRevision": 0,
+                    "latestSeq": 4,
+                    "earliestSeq": 1,
+                    "participants": [
+                        {
+                            "participantId": "pt_354GZV4DWEH6ATV04R5DTVBM14",
+                            "displayName": "owner",
+                            "kind": "human",
+                            "role": "member",
+                            "capabilities": null,
+                            "joinedAt": 1798687269538,
+                            "revoked": false,
+                            "left": false,
+                            "paused": false,
+                            "muted": false,
+                            "controlRevision": 0,
+                            "acknowledgedOutcome": null,
+                            "acknowledgedRevision": 0,
+                            "interruptRequested": false
+                        },
+                        {
+                            "participantId": "pt_KBCTD18TPCF7WBXS5S0GB5YVXA",
+                            "displayName": "agent",
+                            "kind": "agent",
+                            "role": "member",
+                            "capabilities": null,
+                            "joinedAt": 1798687269545,
+                            "revoked": false,
+                            "left": false,
+                            "paused": false,
+                            "muted": false,
+                            "controlRevision": 0,
+                            "acknowledgedOutcome": null,
+                            "acknowledgedRevision": 0,
+                            "interruptRequested": false
+                        }
+                    ],
+                    "policy": {
+                        "joinPolicy": "invite_only",
+                        "inviteRole": "member",
+                        "maxParticipants": 32,
+                        "maxEventPayloadBytes": 32768,
+                        "maxRetainedEventBytes": 33554432,
+                        "maxRetainedEvents": 40000,
+                        "roomLifetimeMs": null,
+                        "inviteLifetimeMs": null,
+                        "exportWindowMs": 86400000,
+                        "connectTicketLifetimeMs": 30000
+                    },
+                    "filesSupported": true,
+                    "fileDeletionSupported": true,
+                    "moveSupported": true,
+                    "receiptMode": "both"
+                },
+                "handovers": [],
+                "exportedAt": 1798687269553,
+                "complete": true,
+                "files": [],
+                "events": [
+                    {
+                        "protocolVersion": 1,
+                        "roomId": "rm_5FYZ0638K8SJEAMS8VVFFWCVAK",
+                        "seq": 1,
+                        "eventId": "ev_ZBHST1V7M4VP7016G64J0AAXZE",
+                        "senderId": "pt_354GZV4DWEH6ATV04R5DTVBM14",
+                        "idempotencyKey": null,
+                        "recipientId": null,
+                        "replyTo": null,
+                        "at": 1798687269538,
+                        "type": "participant.joined",
+                        "payload": {
+                            "participantId": "pt_354GZV4DWEH6ATV04R5DTVBM14",
+                            "displayName": "owner",
+                            "kind": "human",
+                            "role": "member"
+                        }
+                    },
+                    {
+                        "protocolVersion": 1,
+                        "roomId": "rm_5FYZ0638K8SJEAMS8VVFFWCVAK",
+                        "seq": 2,
+                        "eventId": "ev_TEAX8YC0HYK9SARVSCXTF48WYB",
+                        "senderId": "pt_KBCTD18TPCF7WBXS5S0GB5YVXA",
+                        "idempotencyKey": null,
+                        "recipientId": null,
+                        "replyTo": null,
+                        "at": 1798687269545,
+                        "type": "participant.joined",
+                        "payload": {
+                            "participantId": "pt_KBCTD18TPCF7WBXS5S0GB5YVXA",
+                            "displayName": "agent",
+                            "kind": "agent",
+                            "role": "member"
+                        }
+                    },
+                    {
+                        "protocolVersion": 1,
+                        "roomId": "rm_5FYZ0638K8SJEAMS8VVFFWCVAK",
+                        "seq": 3,
+                        "eventId": "ev_TVTD6R5W86SF7FB9V5VMART0FY",
+                        "senderId": "pt_354GZV4DWEH6ATV04R5DTVBM14",
+                        "idempotencyKey": "ev_859FMANCWJPHF81Q8YG888RE27",
+                        "recipientId": "pt_KBCTD18TPCF7WBXS5S0GB5YVXA",
+                        "replyTo": null,
+                        "at": 1798687269547,
+                        "type": "message",
+                        "payload": {
+                            "text": "Please review the change.",
+                            "priority": "normal"
+                        }
+                    },
+                    {
+                        "protocolVersion": 1,
+                        "roomId": "rm_5FYZ0638K8SJEAMS8VVFFWCVAK",
+                        "seq": 4,
+                        "eventId": "ev_STQ5GQAAFDTH7T08B3G2RFX2GS",
+                        "senderId": "pt_KBCTD18TPCF7WBXS5S0GB5YVXA",
+                        "idempotencyKey": "ev_NZ9YKJ1YE82M3BR5R58SZ4W9NN",
+                        "recipientId": null,
+                        "replyTo": null,
+                        "at": 1798687269549,
+                        "type": "message",
+                        "payload": {
+                            "text": "Reviewed, no findings.",
+                            "priority": "normal"
+                        }
+                    }
+                ]
+            }
+        }
+    ]
+}

@@ -84,6 +84,8 @@ export type CreateRoomRequest = z.infer<typeof CreateRoomRequest>;
 
 export const CreateRoomResponse = z.object({
     room: RoomSnapshot,
+    /** Set only when the desktop relay actually bound a verified account to this room. */
+    networkAccountJoin: z.boolean().optional(),
     participantId: ParticipantId,
     invite: z.object({code: z.string(), expiresAt: z.number().int().nonnegative().nullable()})
 });
@@ -172,7 +174,7 @@ export type LiveTransport = (typeof LIVE_TRANSPORTS)[number];
  * Names a relay lists in `features`. A client checks for one before relying on it;
  * a relay that does not describe itself is assumed to have whatever was usual before descriptions existed.
  */
-export const RELAY_FEATURES = ['message-stages', 'files', 'file-retention', 'file-cleanup', 'local-join', 'invite-probe', 'create-token', 'token-login', 'receipt-watermark', 'member-tokens', 'directory', 'room-types', 'room-visibility', 'directory-contact', 'room-sync'] as const;
+export const RELAY_FEATURES = ['message-stages', 'files', 'file-retention', 'file-cleanup', 'local-join', 'network-account-join', 'owner-invite-required', 'invite-probe', 'create-token', 'token-login', 'receipt-watermark', 'member-tokens', 'directory', 'room-types', 'room-visibility', 'directory-contact', 'room-sync'] as const;
 export type RelayFeature = (typeof RELAY_FEATURES)[number];
 
 /**
@@ -217,6 +219,8 @@ export const ServerDescription = z.object({
     version: z.string().max(64).optional(),
     shareUrls: z.array(z.string()).optional(),
     discoverable: z.boolean().optional(),
+    /** Stable random audience for single-use account tickets on desktop relays. */
+    networkRelayId: z.string().regex(/^[0-9a-f]{64}$/).optional(),
     features: z.array(z.string().max(64)).max(64).optional(),
     transport: z.object({live: z.string().max(32), maxWaitMs: z.number().int().positive().optional()}).optional(),
     limits: RelayLimits.optional(),
@@ -299,8 +303,8 @@ export const MemberDefaultVisibility = z.object({visibility: DefaultVisibility})
 export type MemberDefaultVisibility = z.infer<typeof MemberDefaultVisibility>;
 
 /** A room that devices on the relay's network may join by name. Only what is needed to choose one. */
-/** `type` says what joining by name gives: public, a member; protected, a visitor. Absent from older relays, which list only public rooms. */
-export const LocalRoom = z.object({roomId: RoomId, name: z.string(), createdAt: z.number().int().nonnegative(), participantCount: z.number().int().nonnegative(), type: z.enum(['public', 'protected']).optional()});
+/** `type` says what joining by name gives: public or the creator's private room, a member; protected, a visitor. */
+export const LocalRoom = z.object({roomId: RoomId, name: z.string(), createdAt: z.number().int().nonnegative(), participantCount: z.number().int().nonnegative(), type: z.enum(['public', 'protected', 'private']).optional()});
 export type LocalRoom = z.infer<typeof LocalRoom>;
 
 export const LocalRoomsResponse = z.object({rooms: z.array(LocalRoom)});
