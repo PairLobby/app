@@ -47,7 +47,7 @@ async function register(name = 'discovery'): Promise<RegisteredRoom> {
 
 async function cli(args: string[]): Promise<string> {
     const {stdout} = await execute(process.execPath, [resolve('packages/cli/dist/main.js'), 'find', ...args], {
-        env: {...process.env, PAIRLOBBY_DATA_DIR: store.directory}, timeout: 10_000
+        env: {...process.env, PAIRLOBBY_DATA_DIR: store.directory, PAIRLOBBY_NO_UPDATE_CHECK: '1', PAIRLOBBY_NO_NETWORK_SEARCH: '1'}, timeout: 10_000
     });
     return stdout;
 }
@@ -180,3 +180,37 @@ test('empty registry is a successful discovery and terminal messages cannot emit
     expect(text).not.toContain('\u001b');
     expect(text).toContain('hello world');
 });
+
+test('non-interactive list and find discover unjoined open-local network rooms', async () => {
+    const publicRoom = await client.createRoom('Krustx86', {displayName: 'antigravity', kind: 'agent'}, null, undefined, 'public');
+    const run = async (args: string[], extra: NodeJS.ProcessEnv = {}) => {
+        const {stdout} = await execute(process.execPath, [resolve('packages/cli/dist/main.js'), ...args], {
+            env: {...process.env, PAIRLOBBY_DATA_DIR: store.directory, PAIRLOBBY_SERVER: server.url, PAIRLOBBY_NO_UPDATE_CHECK: '1', ...extra},
+            timeout: 15_000
+        });
+        return stdout;
+    };
+
+    const foundJson = JSON.parse(await run(['find', '--json', '--server', server.url])) as FindResult & {network: {url: string; room: {roomId: string; name: string}}[]; networkError: string | null};
+    expect(foundJson.count).toBe(0);
+    expect(foundJson.networkError).toBeNull();
+    expect(foundJson.network.map((match) => [match.room.roomId, match.room.name])).toEqual([[publicRoom.roomId, 'Krustx86']]);
+
+    const foundText = await run(['find', '--server', server.url]);
+    expect(foundText).toContain('Krustx86');
+    expect(foundText).toContain(`pairlobby join local ${publicRoom.roomId} --server ${server.url}`);
+
+    const listedJson = JSON.parse(await run(['list', '--json'])) as {count: number; network: {room: {roomId: string; name: string}}[]; networkError: string | null};
+    expect(listedJson.count).toBe(0);
+    expect(listedJson.networkError).toBeNull();
+    // Use containment because real LAN/Tailscale rooms may also answer on the developer machine.
+    expect(listedJson.network.map((match) => [match.room.roomId, match.room.name])).toContainEqual([publicRoom.roomId, 'Krustx86']);
+
+    const listedText = await run(['list']);
+    expect(listedText).toContain('Krustx86');
+    expect(listedText).toContain(`pairlobby join local ${publicRoom.roomId} --server ${server.url}`);
+
+    // Opting out hides network rooms from non-interactive discovery.
+    const disabled = JSON.parse(await run(['find', '--json', '--server', server.url], {PAIRLOBBY_NO_NETWORK_SEARCH: '1'})) as {network: unknown[]};
+    expect(disabled.network).toEqual([]);
+}, 20_000);

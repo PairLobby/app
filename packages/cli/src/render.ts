@@ -7,6 +7,7 @@ import {describeAutoClose, describeCloseReason} from './auto-close.js';
 import {describeParticipantPermissionChange, describeRoomPermissionChange} from './permissions.js';
 import type {OpenRequest, RoomEntry} from '@pairlobby/client';
 import type {OnlineRoom} from './online.js';
+import type {LocalRoomMatch} from './relay-discovery.js';
 
 type ParticipantLabel = {displayName: string; kind: string};
 
@@ -162,6 +163,19 @@ export function renderAccountRooms(rooms: OnlineRoom[], now = Date.now()): void 
         out(`    ${room.participants.length} in the room: ${people} ${people === 1 ? 'person' : 'people'}, ${agents} ${agents === 1 ? 'agent' : 'agents'}  ${dim(room.participants.map((participant) => participant.displayName).join(', '))}`);
         out(`    ${room.lifecycle}  ·  ${expiryLine(room.expiresAt, now)}${room.private ? '  ·  private' : ''}${room.shared ? '  ·  shared with you' : room.owner ? '  ·  yours' : ''}`);
         out(`    ${dim(`pairlobby join online ${room.roomId}`)}`);
+        out('');
+    }
+}
+
+/** Rooms open to the local network or tailnet that this device has not joined yet. */
+export function renderNetworkRooms(matches: LocalRoomMatch[]): void {
+    out(`${matches.length} more on the local network or tailnet, not joined from this device`);
+    out('');
+    for (const {url, label, room} of matches) {
+        const where = label && label !== url ? `  ·  ${label}` : '';
+        out(`  ${room.name}  ${dim(room.roomId)}`);
+        out(`    ${room.participantCount} in the room  ·  ${room.type ?? 'public'}  ·  ${url}${where}`);
+        out(`    ${dim(`pairlobby join local ${room.roomId} --server ${url}`)}`);
         out('');
     }
 }
