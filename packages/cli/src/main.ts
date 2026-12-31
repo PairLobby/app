@@ -27,7 +27,7 @@ import {WhenError, formatDuration, parseDuration, parseExpiry} from './when.js';
 import {pickExpiry} from './picker.js';
 import {DEFAULT_LOCAL_SERVER, DEFAULT_RELAY_PORT, UsageError, agentName, controllerCredential, hostedAccountToken, moderationCredential, osUserName, resolveRecipient, resolveRoom, resolveServer, resolveSession, select} from './context.js';
 import type {Selection} from './context.js';
-import {json, note, out, renderAccountRooms, renderEvents, renderOpenRequests, renderRoomList, renderRooms, renderSnapshot, renderWatchHeader} from './render.js';
+import {json, note, out, renderAccountRooms, renderEvents, renderNetworkRooms, renderOpenRequests, renderRoomList, renderRooms, renderSnapshot, renderWatchHeader} from './render.js';
 
 import type {OnlineRoom} from './online.js';
 import {describePlan, moveRoomOnline} from './move-room.js';
@@ -774,11 +774,11 @@ function listedInvitations(store: LocalStore): RoomBrowserOptions['invitations']
 }
 
 /** The room list's search for rooms open on the network, unless the device setting or PAIRLOBBY_NO_NETWORK_SEARCH turns it off. */
-function networkRoomSearch(store: LocalStore): RoomBrowserOptions['discover'] {
+function networkRoomSearch(store: LocalStore, onlyServer?: string): RoomBrowserOptions['discover'] {
     if (process.env['PAIRLOBBY_NO_NETWORK_SEARCH'] || !store.settings().networkRooms) {
         return undefined;
     }
-    const deps = localRoomDeps(store);
+    const deps = localRoomDeps(store, onlyServer);
     return (known, signal) => listLocalRooms(known, deps, signal);
 }
 
@@ -787,13 +787,20 @@ function networkRoomSearch(store: LocalStore): RoomBrowserOptions['discover'] {
  * PAIRLOBBY_SERVER or the profile may name), the saved endpoint's relay with its login, on a hosted
  * service the logged-in account's relay, and the network.
  */
-function localRoomDeps(store: LocalStore): LocalRoomDeps {
+function localRoomDeps(store: LocalStore, onlyServer?: string): LocalRoomDeps {
     const endpoint = activeEndpoint(store);
     const saved = endpointRelay(store);
     // Relays the login may go to: the saved one, and the account's relay once the service names it.
     const ours = new Set(saved ? [saved] : []);
-    const account = async () => {
+    const lookup: LocalRoomDeps['lookup'] = (url, name, signal) => relayLocalRooms(url, name, signal, ours.has(url) ? hostedAccountToken(store, url) : undefined);
+    if (onlyServer) {
+        return {local: onlyServer.replace(/\/+$/, ''), lan: async () => [], tailnet: async () => [], lookup};
+    }
+    const account = async (signal?: AbortSignal) => {
         try {
+            if (signal?.aborted) {
+                return [];
+            }
             const {server} = await onlineAccount(store);
             ours.add(server);
             return [{url: server, label: endpoint.name}];
@@ -801,7 +808,7 @@ function localRoomDeps(store: LocalStore): LocalRoomDeps {
             return [];
         }
     };
-    return {...DEFAULT_LOCAL_ROOMS, local: resolveServer({server: store.profile().server}), saved: saved ? [{url: saved, label: endpoint.name}] : [], ...(endpoint.hosted && accountToken(store, endpoint) ? {account} : {}), lookup: (url, name, signal) => relayLocalRooms(url, name, signal, ours.has(url) ? hostedAccountToken(store, url) : undefined)};
+    return {...DEFAULT_LOCAL_ROOMS, local: resolveServer({server: store.profile().server}), saved: saved ? [{url: saved, label: endpoint.name}] : [], ...(endpoint.hosted && accountToken(store, endpoint) ? {account} : {}), lookup};
 }
 
 /** Selects this person's saved seat, or creates one through another saved local membership. */
@@ -877,22 +884,40 @@ async function listRooms(store: LocalStore, values: Values): Promise<number> {
         }
     }
     const search = accountRoomSearch(store);
-    const [entries, account] = await Promise.all([loadRoomList(store), search ? search().catch((error: unknown) => error instanceof Error ? error : new Error(String(error))) : []]);
+    const networkSearch = networkRoomSearch(store);
+    const [entries, account, network] = await Promise.all([
+        loadRoomList(store),
+        search ? search().catch((error: unknown) => error instanceof Error ? error : new Error(String(error))) : [],
+        networkSearch ? networkSearch(new Set(), AbortSignal.timeout(3_000)).catch((error: unknown) => error instanceof Error ? error : new Error(String(error))) : []
+    ]);
     const advice = relayAdvice(entries);
     if (advice) {
         note(advice);
     }
-    const unjoined = account instanceof Error ? [] : account.filter((room) => !entries.some((entry) => entry.room.roomId === room.roomId));
+    const knownIds = new Set(entries.map((entry) => entry.room.roomId));
+    const unjoined = account instanceof Error ? [] : account.filter((room) => !knownIds.has(room.roomId));
+    const networkMatches = network instanceof Error ? [] : network.filter((match) => !knownIds.has(match.room.roomId));
     if (flag(values, 'json')) {
-        json({...roomListJson(store, entries, sort), account: account instanceof Error ? null : unjoined, accountError: account instanceof Error ? account.message : null});
+        json({
+            ...roomListJson(store, entries, sort),
+            account: account instanceof Error ? null : unjoined,
+            accountError: account instanceof Error ? account.message : null,
+            network: network instanceof Error ? null : networkMatches,
+            networkError: network instanceof Error ? network.message : null
+        });
         return 0;
     }
     const byId = new Map(entries.map((entry) => [entry.room.roomId, entry]));
-    renderRoomList(sortListRows(roomRows(entries), sort).map((row) => byId.get(row.id)!), Date.now(), unjoined.length > 0);
+    renderRoomList(sortListRows(roomRows(entries), sort).map((row) => byId.get(row.id)!), Date.now(), unjoined.length > 0 || networkMatches.length > 0);
     if (account instanceof Error) {
         note(`could not list your account's rooms: ${account.message}`);
     } else if (unjoined.length) {
         renderAccountRooms(unjoined);
+    }
+    if (network instanceof Error) {
+        note(`could not list rooms on the local network: ${network.message}`);
+    } else if (networkMatches.length) {
+        renderNetworkRooms(networkMatches);
     }
     return 0;
 }
@@ -910,31 +935,55 @@ function accountRoomSearch(store: LocalStore): ((signal?: AbortSignal) => Promis
 }
 
 async function findCommand(store: LocalStore, values: Values): Promise<number> {
-    let rooms = str(values, 'room') ? [resolveRoom(store, str(values, 'room'))] : store.rooms();
+    const specificRoom = str(values, 'room');
+    let rooms = specificRoom ? [resolveRoom(store, specificRoom)] : store.rooms();
     const server = str(values, 'server');
     if (server && flag(values, 'local')) {
         throw new UsageError('use either --server or --local, not both');
     }
-    if (server) {
-        rooms = rooms.filter((room) => room.serverUrl.replace(/\/+$/, '') === server.replace(/\/+$/, ''));
-    } else if (flag(values, 'local')) {
-        rooms = rooms.filter((room) => {
-            try {
-                return ['localhost', '127.0.0.1', '[::1]'].includes(new URL(room.serverUrl).hostname);
-            } catch {
-                return false;
-            }
-        });
-    }
-    const result = await findRooms(store, {rooms});
+    const isLocalUrl = (url: string): boolean => {
+        try {
+            return ['localhost', '127.0.0.1', '[::1]'].includes(new URL(url).hostname);
+        } catch {
+            return false;
+        }
+    };
+    const matchesRelay = (url: string): boolean => {
+        if (server) {
+            return url.replace(/\/+$/, '') === server.replace(/\/+$/, '');
+        }
+        return flag(values, 'local') ? isLocalUrl(url) : true;
+    };
+    rooms = rooms.filter((room) => matchesRelay(room.serverUrl));
+    const knownIds = new Set(store.rooms().map((room) => room.roomId));
+    const networkSearch = specificRoom ? undefined : networkRoomSearch(store, server);
+    const [result, network] = await Promise.all([
+        findRooms(store, {rooms}),
+        networkSearch ? networkSearch(knownIds, AbortSignal.timeout(3_000)).catch((error: unknown) => error instanceof Error ? error : new Error(String(error))) : []
+    ]);
     if (flag(values, 'active')) {
         result.rooms = result.rooms.filter((room) => room.active === true);
         result.count = result.rooms.length;
     }
+    const networkMatches = network instanceof Error ? [] : network.filter((match) => !knownIds.has(match.room.roomId) && matchesRelay(match.url) && (!flag(values, 'active') || match.room.participantCount > 0));
     if (flag(values, 'json')) {
-        json(result);
+        json({
+            ...result,
+            network: network instanceof Error ? null : networkMatches,
+            networkError: network instanceof Error ? network.message : null
+        });
     } else {
-        out(formatFoundRooms(result));
+        if (result.count > 0 || networkMatches.length === 0) {
+            out(formatFoundRooms(result));
+            if (networkMatches.length > 0) {
+                out('');
+            }
+        }
+        if (network instanceof Error) {
+            note(`could not list rooms on the local network: ${network.message}`);
+        } else if (networkMatches.length > 0) {
+            renderNetworkRooms(networkMatches);
+        }
     }
     return 0;
 }
@@ -2700,6 +2749,8 @@ async function status(store: LocalStore, values: Values): Promise<number> {
     renderSnapshot(snapshot);
     if (receiver) {
         out(`Automatic receiver: ${receiver.state}${receiver.threadId ? ` (${receiver.runtime} ${receiver.threadId})` : ''}`);
+    } else if (session.kind === 'agent' && session.role !== 'guest') {
+        out('Automatic receiver: not configured (this agent needs explicit reads and will not wake on incoming messages)');
     }
     renderOpenRequests(open, names);
     return 0;

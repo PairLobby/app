@@ -10,6 +10,7 @@ import {RuntimeInterrupted} from './receiver-runtime.js';
 import type {InterruptOutcome, RuntimeOptions, RuntimeHooks} from './receiver-runtime.js';
 import {modelId} from './model-metadata.js';
 import {ManagedDeadline, managedDeadlineError, managedDeadlinePolicy} from './managed-deadline.js';
+import {OWN_PROCESS_GROUP, signalTree} from './runtime-process.js';
 export type {RuntimeOptions, RuntimeHooks} from './receiver-runtime.js';
 
 type RpcMessage = {id?: number | string; method?: string; params?: Record<string, any>; result?: any; error?: {code?: number; message: string}};
@@ -60,6 +61,7 @@ export class CodexReceiver {
         const command = runtimeCommand('codex', this.options.executable, this.options.args ?? ['app-server', '--stdio']);
         this.child = spawn(command.file, command.args, {
             windowsHide: true,
+            detached: OWN_PROCESS_GROUP,
             cwd: this.options.cwd,
             stdio: ['pipe', 'pipe', 'pipe']
         });
@@ -350,10 +352,10 @@ export class CodexReceiver {
         this.fail(new Error('Receiver stopped'));
         const child = this.child;
         if (child?.pid && !child.killed && child.exitCode === null && child.signalCode === null) {
-            child.kill('SIGTERM');
+            signalTree(child, 'SIGTERM');
             const force = setTimeout(() => {
                 if (child.exitCode === null && child.signalCode === null) {
-                    child.kill('SIGKILL');
+                    signalTree(child, 'SIGKILL');
                 }
             }, 4000);
             force.unref();
