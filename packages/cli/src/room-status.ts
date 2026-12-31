@@ -4,11 +4,21 @@ import type {RoomSnapshot, TurnQueue} from '@pairlobby/protocol';
 import type {PairLobbyClient} from '@pairlobby/client';
 import {describeAutoClose, describeCloseReason} from './auto-close.js';
 import type {RoomPanelRow} from './room-panel.js';
+import {isHostedUrl} from './share.js';
 
-type RoomStatusClient = Pick<PairLobbyClient, 'snapshot' | 'readEvents' | 'turnQueue'>;
+type RoomStatusClient = Pick<PairLobbyClient, 'snapshot' | 'readEvents' | 'turnQueue'> & Partial<Pick<PairLobbyClient, 'serverUrl'>>;
 type RoomStatusContext = {client: RoomStatusClient; roomId: string; credential: string};
 type MessageSummary = {count: number; lastAt: number | null};
-export type RoomStatus = {room: RoomSnapshot; messages: MessageSummary; turns: TurnQueue | null; at: number};
+export type RoomStatus = {room: RoomSnapshot; messages: MessageSummary; turns: TurnQueue | null; at: number; hosted?: boolean};
+type AdmissionSummary = {byName: string; visitors: string};
+
+/** Directory admission and entry by invitation are independent of the creator's account access. */
+export function admissionSummary(room: RoomSnapshot, hosted = false): AdmissionSummary {
+    const audience = hosted ? 'Team' : 'Network';
+    const byName = room.policy.localJoin ? `${audience} members` : room.policy.type === 'protected' ? `${audience} visitors` : 'No public entry';
+    const visitors = hosted ? 'Team members by name' : 'Anyone with room ID (read only)';
+    return {byName, visitors: room.policy.joinPolicy === 'open_to_guests' ? visitors : 'Invite only'};
+}
 
 /** Count message events, not sequence numbers (which also include receipts and joins). */
 async function countMessages(context: RoomStatusContext, room: RoomSnapshot): Promise<MessageSummary> {
@@ -43,11 +53,13 @@ export async function loadRoomStatus(context: RoomStatusContext): Promise<RoomSt
         countMessages(context, room),
         room.groupTurnsSupported ? context.client.turnQueue(context.roomId, context.credential) : Promise.resolve(null)
     ]);
-    return {room, messages, turns, at: Date.now()};
+    const hosted = context.client.serverUrl ? isHostedUrl(context.client.serverUrl) : false;
+    return {room, messages, turns, at: Date.now(), hosted};
 }
 
 export function roomStatusRows(status: RoomStatus): RoomPanelRow[] {
     const {room, messages, turns, at} = status;
+    const {byName, visitors} = admissionSummary(room, status.hosted);
     const joined = room.participants.filter((person) => !person.left && !person.revoked);
     const agents = joined.filter((person) => person.kind === 'agent' && person.role !== 'guest');
     const agentIds = new Set(agents.map((person) => person.participantId));
@@ -62,8 +74,8 @@ export function roomStatusRows(status: RoomStatus): RoomPanelRow[] {
         {id: 'room-id', section: 'Room', label: 'Room ID', value: room.roomId},
         {id: 'state', section: 'Room', label: 'State', value: room.lifecycle},
         {id: 'type', section: 'Room', label: 'Room type', value: `${roomType(room.policy)}${room.policy.type ? '' : ' (from its settings)'}`},
-        {id: 'privacy', section: 'Room', label: 'Visitor access', value: room.policy.joinPolicy === 'invite_only' ? 'Invite only' : 'Anyone with room ID (read only)'},
-        {id: 'local-join', section: 'Room', label: 'Join by name', value: room.policy.localJoin ? 'Anyone on the local network, as members' : 'Off'},
+        {id: 'privacy', section: 'Room', label: 'Visitor access', value: visitors},
+        {id: 'local-join', section: 'Room', label: 'Join by name', value: byName},
         {id: 'invites', section: 'Room', label: 'Invitations', value: room.policy.inviteRole === 'guest' ? 'Read-only visitors' : 'Members who can speak'},
         {id: 'lock', section: 'Room', label: 'Admission lock', value: room.locked ? 'Locked' : 'Unlocked'},
         {id: 'auto-close', section: 'Room', label: 'Auto-close', value: room.autoCloseSupported ? describeAutoClose(room.policy.autoClose) : 'Unavailable on this relay'},
