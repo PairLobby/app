@@ -125,7 +125,7 @@ test('test_the_cli_creates_typed_rooms_and_shows_and_changes_their_type', async 
     expect(JSON.parse(await cli(['room', created.roomId, 'type', '--json']))).toMatchObject({type: 'public'});
     await cli(['open-local', created.roomId, '--off', '--json']);
     expect(JSON.parse(await cli(['room', created.roomId, 'type', '--json']))).toMatchObject({type: 'private'});
-    expect(await cli(['room', created.roomId, 'type'])).toContain('workshop is private: only people with an invite code can join. Members may invite.');
+    expect(await cli(['room', created.roomId, 'type'])).toContain('workshop is private: invite required except for accounts granted access. Members may invite.');
 
     const personal = JSON.parse(await cli(['create', '--name', 'notes', '--as', 'hugo', '--human', '--type', 'personal', '--server', relay.url, '--json'])) as {roomId: string};
     expect(JSON.parse(await cli(['room', personal.roomId, 'type', '--json']))).toMatchObject({type: 'personal', membersMayInvite: false});

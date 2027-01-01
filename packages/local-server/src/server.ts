@@ -11,7 +11,7 @@ import {Readable} from 'node:stream';
 import {pipeline} from 'node:stream/promises';
 
 import {ChangeNotifier, NotifyingStore, RoomService, createAdmission, createRelay, memoryRateLimiter, queueExecutor, timerScheduler} from '@pairlobby/server-core';
-import type {AdmissionLimits, DiscoveryDocument, ObjectStore, Relay, RelayAccount, RelayMember, RequestContext} from '@pairlobby/server-core';
+import type {AdmissionLimits, DiscoveryDocument, NetworkTicketVerifier, ObjectStore, Relay, RelayAccount, RelayMember, RequestContext} from '@pairlobby/server-core';
 import {ABSOLUTE_MAX_FILE_BYTES, DEFAULT_ROOM_POLICY, ProtocolError} from '@pairlobby/protocol';
 import type {ReceiptMode, RoomPolicy} from '@pairlobby/protocol';
 
@@ -33,8 +33,12 @@ export interface ServeOptions {
     allowedOrigins?: string[];
     /** Address to advertise in invitations when the server sits behind Tailscale or another proxy. */
     publicUrl?: string;
-    /** Who may connect: anyone who can reach the address (default), or only this device and its Tailscale peers. */
-    peers?: 'any' | 'tailscale';
+    /** A desktop relay can restrict incoming connections to LAN or Tailscale peers. */
+    peers?: 'any' | 'tailscale' | 'lan';
+    /** Share rooms without also hosting new rooms for every device on the LAN. */
+    localCreateOnly?: boolean;
+    /** Verify a ticket with this device's configured account service. */
+    verifyNetworkTicket?: NetworkTicketVerifier;
     /** More names this server answers to beyond its own addresses and hostname, such as Tailscale MagicDNS names. */
     hostnames?: string[];
     /** Exact `Host` values to accept as well, such as an internal DNS name a load balancer forwards unchanged. */
@@ -165,7 +169,7 @@ function listen(options: ServeOptions, restore: RestoreResult | undefined): Prom
     }
     const wildcard = isWildcard(host);
     let boundPort = port;
-    const tailscaleOnly = options.peers === 'tailscale';
+    const peers = options.peers ?? 'any';
     const extraNames = (options.hostnames ?? []).map((name) => name.toLowerCase());
     const acceptHost = (value: string) => allowedHosts.includes(value) || (!isLoopback(host) && isOwnHost(value, boundPort, extraNames));
     // Found by mDNS when advertised, or by a tailnet device trying the default port on this one's Tailscale address.
@@ -176,14 +180,14 @@ function listen(options: ServeOptions, restore: RestoreResult | undefined): Prom
         throw new Error('proxyIsAccessGate needs publicUrl or trustedProxyHeader: it says the proxy in front of the relay lets only the right callers through');
     }
     const discoverable = () => !behindProxy && !isLoopback(host) && (options.advertise === true || (boundPort === DEFAULT_PORT && (wildcard || isTailscaleAddress(host))));
-    const serverInfo = () => ({shareUrls: shareUrls(host, boundPort, options.publicUrl, tailscaleOnly), discoverable: discoverable(), ...(options.version ? {version: options.version} : {})});
+    const serverInfo = () => ({shareUrls: shareUrls(host, boundPort, options.publicUrl, peers), discoverable: discoverable(), ...(options.version ? {version: options.version} : {})});
     const inviteProbe = async (prefix: string) => store.hasInviteDigestPrefix(prefix);
     const peerIsLocal = (_request: Request, context: RequestContext) => isLocalNetworkAddress(context.peerAddress ?? '');
     // On a relay with personal tokens, a room is listed only to the members who see it.
-    const localRooms = async (name?: string, member?: RelayMember | null) => {
-        const rooms = store.localJoinRooms(name);
+    const localRooms = async (name?: string, member?: RelayMember | null, networkAccount?: string) => {
+        const rooms = store.localJoinRooms(name, Date.now(), networkAccount);
         const seen = await Promise.all(rooms.map(async (room) => {
-            const record = (await store.loadRoom(room.roomId))?.room;
+            const record = (await store.roomHead(room.roomId))?.room;
             return record !== undefined && service.sees(record, member?.handle);
         }));
         return rooms.filter((_, index) => seen[index]);
@@ -207,7 +211,9 @@ function listen(options: ServeOptions, restore: RestoreResult | undefined): Prom
     const executor = queueExecutor();
     // One timer for the whole relay, aimed at the earliest auto-close deadline; every write plans it again.
     const scheduler = timerScheduler(() => void relay.tick('auto-close'));
-    const relay: Relay = createRelay({service, executor, scheduler, behindProxy, ...(options.proxyIsAccessGate ? {proxyIsAccessGate: true} : {}), allowedOrigins: options.allowedOrigins ?? [], allowedHosts: acceptHost, serverInfo, changes, inviteProbe, peerIsLocal, localRooms, admission, directory: store.directory, ...(members ? {memberByHandle: members.byHandle} : {}), ...(discovery ? {discovery: () => discovery} : {}), ...(accountCheck ? {accountCheck} : {})});
+    const networkAccounts = options.verifyNetworkTicket && !behindProxy && !members ? {relayId: store.networkRelayId(), verify: options.verifyNetworkTicket} : undefined;
+    const mayCreate = (context: RequestContext) => !behindProxy && isLoopbackAddress(context.peerAddress ?? '');
+    const relay: Relay = createRelay({...(networkAccounts ? {networkAccounts} : {}), ...(options.localCreateOnly ? {mayCreate} : {}), service, executor, scheduler, behindProxy, ...(options.proxyIsAccessGate ? {proxyIsAccessGate: true} : {}), allowedOrigins: options.allowedOrigins ?? [], allowedHosts: acceptHost, serverInfo, changes, inviteProbe, peerIsLocal, localRooms, admission, directory: store.directory, ...(members ? {memberByHandle: members.byHandle} : {}), ...(discovery ? {discovery: () => discovery} : {}), ...(accountCheck ? {accountCheck} : {})});
     void relay.tick('auto-close');
     const sweep = members ? setInterval(() => void relay.tick('directory-sweep').catch(() => {}), DIRECTORY_SWEEP_MS) : undefined;
     sweep?.unref();
@@ -267,7 +273,7 @@ function listen(options: ServeOptions, restore: RestoreResult | undefined): Prom
     // Enforced on the connection, before any request is read: the bind address alone
     // cannot say "Tailscale only" when the Tailscale address may not exist yet at boot.
     server.on('connection', (socket) => {
-        if (!peerAllowed(options.peers ?? 'any', socket.remoteAddress ?? '')) {
+        if (!peerAllowed(peers, socket.remoteAddress ?? '')) {
             socket.destroy();
         }
     });
@@ -283,13 +289,13 @@ function listen(options: ServeOptions, restore: RestoreResult | undefined): Prom
             boundPort = typeof address === 'object' && address !== null ? address.port : port;
             allowedHosts.push(`${host}:${boundPort}`, `localhost:${boundPort}`, `127.0.0.1:${boundPort}`);
             if (options.advertise && !isLoopback(host)) {
-                stopAdvertising = advertiseRelay(boundPort);
+                stopAdvertising = advertiseRelay(boundPort, peers === 'lan');
             }
             backups = options.backup ? startBackups({...options.backup, source: store, dataFile: options.dataFile}) : null;
             members?.start();
             resolve({
                 url: options.publicUrl ?? `http://${wildcard ? '127.0.0.1' : host}:${boundPort}`,
-                shareUrls: shareUrls(host, boundPort, options.publicUrl, tailscaleOnly),
+                shareUrls: shareUrls(host, boundPort, options.publicUrl, peers),
                 discoverable: discoverable(),
                 host,
                 port: boundPort,
@@ -334,7 +340,10 @@ function ownHostnames(): Set<string> {
 }
 
 /** Whether a connection from `address` may reach a relay limited to `peers`. */
-export function peerAllowed(peers: 'any' | 'tailscale', address: string): boolean {
+export function peerAllowed(peers: NonNullable<ServeOptions['peers']>, address: string): boolean {
+    if (peers === 'lan') {
+        return isLocalNetworkAddress(address);
+    }
     return peers === 'any' || isLoopbackAddress(address) || isTailscaleAddress(address);
 }
 
@@ -349,7 +358,7 @@ function isOwnHost(value: string, port: number, extraNames: string[]): boolean {
     return (parsed.port === '' ? 80 : Number(parsed.port)) === port && (ownHostnames().has(name) || extraNames.includes(name));
 }
 
-function shareUrls(host: string, port: number, publicUrl: string | undefined, tailscaleOnly: boolean): string[] {
+function shareUrls(host: string, port: number, publicUrl: string | undefined, peers: NonNullable<ServeOptions['peers']>): string[] {
     if (publicUrl) {
         return [publicUrl.replace(/\/+$/, '')];
     }
@@ -363,7 +372,7 @@ function shareUrls(host: string, port: number, publicUrl: string | undefined, ta
     const urls: string[] = [];
     for (const addresses of Object.values(networkInterfaces())) {
         for (const address of addresses ?? []) {
-            if (address.family === 'IPv4' && !address.internal && (!tailscaleOnly || isTailscaleAddress(address.address))) {
+            if (address.family === 'IPv4' && !address.internal && peerAllowed(peers, address.address)) {
                 urls.push(`http://${address.address}:${port}`);
             }
         }

@@ -9,9 +9,10 @@
 import {request as httpRequest} from 'node:http';
 import {request as httpsRequest} from 'node:https';
 
-import {PROTOCOL_VERSION, PROTOCOL_VERSION_HEADER} from '@pairlobby/protocol';
+import {NETWORK_TICKET_HEADER, PROTOCOL_VERSION, PROTOCOL_VERSION_HEADER, ServerDescription} from '@pairlobby/protocol';
 import type {LocalRoom} from '@pairlobby/protocol';
-import type {InviteProbeResult} from '@pairlobby/client';
+import {networkTicketFor} from '@pairlobby/client';
+import type {InviteProbeResult, NetworkTicketIssuer} from '@pairlobby/client';
 
 export type RelayAnswer = {status: number; body: unknown};
 
@@ -91,8 +92,28 @@ export async function probeRelayForInvite(url: string, probe: string, signal?: A
  * them without one. Null when the relay cannot say: unreachable, older than this
  * question, or not letting this device in. `token` is the login for this relay, never another's.
  */
-export async function relayLocalRooms(url: string, name?: string, signal?: AbortSignal, token?: string): Promise<LocalRoom[] | null> {
-    const answer = await askRelay(`${url}/v1/rooms/local${name === undefined ? '' : `?name=${encodeURIComponent(name)}`}`, 1500, signal, token ? {'x-pairlobby-account-token': token} : {});
+export async function relayLocalRooms(url: string, name?: string, signal?: AbortSignal, token?: string, issue?: NetworkTicketIssuer): Promise<LocalRoom[] | null> {
+    const path = `/v1/rooms/local${name === undefined ? '' : `?name=${encodeURIComponent(name)}`}`;
+    const headers: Record<string, string> = token ? {'x-pairlobby-account-token': token} : {};
+    if (issue && !token) {
+        const description = await askRelay(`${url}/v1/server`, 1500, signal);
+        if (!description) {
+            return null;
+        }
+        const info = ServerDescription.safeParse(description.body);
+        if (description.status === 200 && info.success && !signal?.aborted) {
+            const requestUrl = new URL(url + path);
+            const ticket = await networkTicketFor(info.data, issue, requestUrl.pathname + requestUrl.search);
+            if (ticket) {
+                headers[NETWORK_TICKET_HEADER] = ticket;
+            }
+        }
+    }
+    let answer = await askRelay(url + path, headers[NETWORK_TICKET_HEADER] ? 3500 : 1500, signal, headers);
+    if (headers[NETWORK_TICKET_HEADER] && answer?.status === 401 && !signal?.aborted) {
+        // An unavailable account check must not hide rooms already open to the network.
+        answer = await askRelay(url + path, 1500, signal);
+    }
     if (!answer || answer.status < 200 || answer.status > 299) {
         return null;
     }

@@ -4,7 +4,7 @@
 //! agents joined, in which sessions" and is safe to print; credentials live
 //! apart so listing a room can never disclose one.
 
-import {chmodSync, mkdirSync, readFileSync, renameSync, writeFileSync} from 'node:fs';
+import {chmodSync, existsSync, mkdirSync, readFileSync, renameSync, writeFileSync} from 'node:fs';
 import {homedir, platform} from 'node:os';
 import {join} from 'node:path';
 
@@ -136,6 +136,10 @@ export interface Settings {
     managedTaskIdleMs: number;
     /** Stop a managed request at this absolute elapsed time even when active. */
     managedTaskTimeoutMs: number;
+    /** Where to create rooms when the command does not specify a destination. */
+    defaultRoomLocation: 'local' | 'online';
+    /** Let this account discover and enter new private rooms on its other devices. */
+    sameAccountJoin: boolean;
     /** The type of rooms this device creates when `--type` is absent. */
     defaultRoomType: RoomType;
     /** Reply mode for rooms this device creates. */
@@ -179,13 +183,15 @@ export const DEFAULT_SETTINGS: Settings = {
     autoUpdate: false,
     managedTaskIdleMs: 10 * 60_000,
     managedTaskTimeoutMs: 60 * 60_000,
+    defaultRoomLocation: 'local',
+    sameAccountJoin: true,
     defaultRoomType: 'private',
     defaultTurnMode: 'sequential',
     defaultInviteRole: 'member',
     defaultGuestAccess: 'invite_only',
     defaultPrivateOnline: false,
     defaultAutoClose: 'off',
-    relayNetwork: 'off',
+    relayNetwork: 'lan',
     networkRooms: true,
     icons: 'auto',
 };
@@ -257,7 +263,21 @@ export class LocalStore {
         const saved = readJson<Partial<Settings>>(this.settingsFile, {});
         // A device that never chose a room type keeps the one its visitor access gave it.
         const defaultRoomType = saved.defaultRoomType ?? (saved.defaultGuestAccess === 'open_to_guests' ? 'protected' : 'private');
-        return {...DEFAULT_SETTINGS, ...saved, defaultRoomType, allowManualReceive: saved.allowManualReceive === true};
+        // Older settings and databases defaulted to loopback. An upgrade must not publish them.
+        const relayNetwork = saved.relayNetwork ?? (existsSync(this.settingsFile) || existsSync(join(this.directory, 'rooms.sqlite')) ? 'off' : DEFAULT_SETTINGS.relayNetwork);
+        return {...DEFAULT_SETTINGS, ...saved, defaultRoomType, relayNetwork: relayNetwork === 'lan' || relayNetwork === 'tailscale' ? relayNetwork : 'off', allowManualReceive: saved.allowManualReceive === true};
+    }
+
+    /** Remember a fresh relay's choice before its database is created, so restarts keep it. */
+    relayNetwork(directory: string): Settings['relayNetwork'] {
+        const network = this.settings().relayNetwork;
+        if (network === 'lan' && !existsSync(this.settingsFile)) {
+            if (existsSync(join(directory, 'rooms.sqlite'))) {
+                return 'off';
+            }
+            this.setSettings({relayNetwork: network});
+        }
+        return network;
     }
 
     /** `changedAt` is for settings that came from the account, which keep the account's time; local edits are stamped now. */
@@ -278,7 +298,7 @@ export class LocalStore {
     resetSettings(): Settings {
         const before = this.accountSettingValues();
         const {endpoints, activeEndpoint} = this.settings();
-        const kept = {...(endpoints ? {endpoints} : {}), ...(activeEndpoint ? {activeEndpoint} : {})};
+        const kept = {relayNetwork: DEFAULT_SETTINGS.relayNetwork, ...(endpoints ? {endpoints} : {}), ...(activeEndpoint ? {activeEndpoint} : {})};
         writeJsonPrivate(this.settingsFile, kept);
         this.stampSettingChanges(before);
         return {...DEFAULT_SETTINGS, ...kept};

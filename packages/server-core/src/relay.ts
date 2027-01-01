@@ -11,6 +11,8 @@ import {
     CreateInviteRequest,
     CreateRoomRequest,
     KERNEL_VERSION,
+    NETWORK_TICKET_HEADER,
+    networkTicketScope,
     PROTOCOL_VERSION,
     PROTOCOL_VERSION_HEADER,
     FileId,
@@ -64,7 +66,14 @@ import type {RequestContext, RoomConnections, RoomExecutor, Scheduler} from './p
 import type {CreateRoomInput, RoomService} from './service.js';
 import type {DirectoryStore} from './store.js';
 
+export type NetworkTicketVerifier = (relayId: string, scope: string, ticket: string) => Promise<string | null>;
+export type NetworkAccounts = {relayId: string; verify: NetworkTicketVerifier};
+
 export interface RelayOptions {
+    /** Optional desktop-only proof service. Never infer an identity from a request body or handle. */
+    networkAccounts?: NetworkAccounts;
+    /** Restrict creation independently of who can join this relay. */
+    mayCreate?: (context: RequestContext) => boolean;
     service: RoomService;
     /** Host account/quota hooks may have their own HTTP errors; protocol errors always retain the kernel's mapping. */
     extensionError?: (error: unknown) => Response | undefined;
@@ -130,7 +139,7 @@ export interface RelayOptions {
      * Open rooms that allow local joins, matching a name or all of them; answers `GET /v1/rooms/local[?name=]`.
      * `member` is the logged-in caller, if any: on a relay with personal tokens, only rooms they see are listed.
      */
-    localRooms?: (name?: string, member?: RelayMember | null) => Promise<LocalRoom[]>;
+    localRooms?: (name?: string, member?: RelayMember | null, networkAccount?: string) => Promise<LocalRoom[]>;
     /** The create token and rate limits; absent means anyone who reaches the relay may create rooms and try codes freely. */
     admission?: Admission;
     /** Answers `GET /.well-known/pairlobby.json`, which tells `pairlobby setup` who this relay is and how to log in. */
@@ -250,7 +259,15 @@ export function createRelay(options: RelayOptions): Relay {
                     return await readWaiting(options.service, options.changes, executor, request, roomId, bearer(request), query);
                 }
             }
-            return await executor.run(roomId, write, () => roomRoute(request, roomId, context, options));
+            // Complete the outbound account check before entering the per-room write queue.
+            let account: string | undefined;
+            if (options.networkAccounts && request.method === 'POST' && request.headers.has(NETWORK_TICKET_HEADER)) {
+                const path = new URL(request.url).pathname;
+                if ((path === '/v1/rooms' || path === `/v1/rooms/${roomId}/local-join`) && peerIsLocal(request, context)) {
+                    account = await networkAccount(request, options);
+                }
+            }
+            return await executor.run(roomId, write, () => roomRoute(request, roomId, context, options, account));
         } catch (error) {
             // Exceptions leave the executor before they become HTTP responses, so a transactional executor can roll back.
             return failure(error, options);
@@ -363,6 +380,9 @@ async function edgeRoute(request: Request, context: RequestContext, options: Rel
     }
     // A new room gets its id here, because a relay with an object per room routes by it.
     if (segments[1] === 'rooms' && segments.length === 2 && method === 'POST') {
+        if (options.mayCreate && !options.mayCreate(context)) {
+            return errorResponse('unauthorized', 'Create a room on this relay from the device running it. Other devices can join with an invite.', 401);
+        }
         const member = (await options.admission?.beforeCreate(request, context)) ?? null;
         return {roomId: newId('room'), request: claiming(request, member)};
     }
@@ -563,6 +583,24 @@ function claimedMember(request: Request): string | undefined {
     return request.headers.get(MEMBER_HEADER) ?? undefined;
 }
 
+async function networkAccount(request: Request, options: RelayOptions): Promise<string | undefined> {
+    const ticket = request.headers.get(NETWORK_TICKET_HEADER);
+    const accounts = options.networkAccounts;
+    if (!ticket || !accounts) {
+        return undefined;
+    }
+    if (!/^[0-9a-f]{64}$/.test(ticket)) {
+        throw new ProtocolError('unauthorized', 'Invalid network ticket');
+    }
+    const url = new URL(request.url);
+    const scope = await networkTicketScope(url.pathname + url.search, request.method === 'GET' ? '' : await request.clone().text());
+    const subject = await accounts.verify(accounts.relayId, scope, ticket);
+    if (!subject || !/^[0-9a-f]{64}$/.test(subject)) {
+        throw new ProtocolError('unauthorized', 'Could not verify the network account. Check the account service on both devices, sign in again or join with a code.');
+    }
+    return subject;
+}
+
 const NOT_LOCAL = 'joining by name is only open to devices on this relay\'s local network or tailnet; ask for an invite code';
 const NOT_LOGGED_IN = 'joining by name on this relay needs your personal token: pairlobby login';
 
@@ -588,15 +626,16 @@ async function routeLocal(request: Request, context: RequestContext, options: Re
         return errorResponse('unauthorized', options.admission?.memberTokens ? NOT_LOGGED_IN : NOT_LOCAL, 401);
     }
     if (lookup) {
-        // No name at all lists every room open to the local network, for the room list.
+        const account = await networkAccount(request, options);
+        // A verified account may also see the private rooms it created on this relay.
         if (!url.searchParams.has('name')) {
-            return json({rooms: await options.localRooms!(undefined, member)});
+            return json({rooms: await options.localRooms!(undefined, member, account)});
         }
         const name = (url.searchParams.get('name') ?? '').trim();
         if (name.length === 0 || name.length > 64) {
             return errorResponse('invalid_request', 'name must be 1–64 characters', 400);
         }
-        return json({rooms: await options.localRooms!(name, member)});
+        return json({rooms: await options.localRooms!(name, member, account)});
     }
     await options.admission?.beforeRedeem(request, context);
     return {roomId: RoomId.parse(segments[2]), request: claiming(request, member)};
@@ -618,10 +657,12 @@ export function describe(options: RelayOptions): ServerDescription {
         ...(profile.receiptMode !== 'events' ? ['receipt-watermark'] : []),
         'room-types', 'room-sync', 'stream-export',
         ...(options.directory && options.admission?.memberTokens ? ['room-visibility', 'directory-contact'] : []),
+        ...(options.networkAccounts ? ['network-account-join'] : []),
         ...(options.features ?? [])
     ];
     const transport = options.transport ?? (options.changes ? 'long-poll' : undefined);
-    return describeRelay({limits: profile.limits, features, receiptMode: profile.receiptMode, ...(transport ? {transport} : {}), ...(options.serverInfo ? {info: options.serverInfo()} : {})});
+    const description = describeRelay({limits: profile.limits, features, receiptMode: profile.receiptMode, ...(transport ? {transport} : {}), ...(options.serverInfo ? {info: options.serverInfo()} : {})});
+    return options.networkAccounts ? {...description, networkRelayId: options.networkAccounts.relayId} : description;
 }
 
 export type RelayDescriptionInput = {limits: RelayLimits; features: string[]; transport?: LiveTransport; receiptMode?: ReceiptMode; info?: ServerInfo};
@@ -667,7 +708,7 @@ async function readWaiting(service: RoomService, changes: RoomChangeNotifier, ex
 }
 
 /** Everything inside one room. Admission already happened in `edge`. */
-async function roomRoute(request: Request, roomId: string, context: RequestContext, options: RelayOptions): Promise<Response> {
+async function roomRoute(request: Request, roomId: string, context: RequestContext, options: RelayOptions, account?: string): Promise<Response> {
     const {service, admission} = options;
     const url = new URL(request.url);
     const segments = url.pathname.split('/').filter(Boolean);
@@ -681,10 +722,10 @@ async function roomRoute(request: Request, roomId: string, context: RequestConte
         const body = await request.json();
         const input = CreateRoomRequest.parse(body);
         const member = claimedMember(request);
-        const initial: CreateRoomInput = {...input, roomId, ...(member ? {owner: member, member} : {})};
+        const initial: CreateRoomInput = {...input, roomId, ...(member ? {owner: member, member} : {}), ...(account && input.type === 'private' ? {networkOwner: account} : {})};
         const prepared = options.prepareCreate ? await options.prepareCreate({input: initial, body: body as Record<string, unknown>, request}) : initial;
         const created = await service.createRoom({...prepared, roomId});
-        return json({room: created.snapshot, participantId: created.participantId, invite: created.invite}, 201);
+        return json({room: created.snapshot, participantId: created.participantId, invite: created.invite, ...(prepared.networkOwner ? {networkAccountJoin: true} : {})}, 201);
     }
 
     if (segments[1] === 'invites' && segments[2] === 'redeem' && method === 'POST') {
@@ -704,7 +745,7 @@ async function roomRoute(request: Request, roomId: string, context: RequestConte
     if (method === 'POST' && segments.length === 4 && segments[3] === 'local-join') {
         const input = LocalJoinRequest.parse(await request.json());
         const member = claimedMember(request);
-        const result = await service.joinOnLocalNetwork(roomId, {...input, ...(member ? {member} : {})});
+        const result = await service.joinOnLocalNetwork(roomId, {...input, ...(member ? {member} : {})}, account);
         return json({roomId: result.roomId, participantId: result.participantId, role: result.role, room: result.snapshot});
     }
 

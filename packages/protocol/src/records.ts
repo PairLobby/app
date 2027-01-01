@@ -79,6 +79,8 @@ export const RoomRecord = z.object({
     controllerCredentialHash: z.string().length(64),
     /** The member whose personal token created the room. Absent when it was created without one. */
     owner: MemberHandle.optional(),
+    /** Account on this desktop relay only. Omitted from snapshots, events and moves. */
+    networkOwner: z.string().regex(/^[0-9a-f]{64}$/).optional(),
     /** Which members see the room; absent means its owner's default. */
     visibility: RoomVisibility.optional(),
     /** Bumped by every control request so a late acknowledgement cannot overwrite newer state. */

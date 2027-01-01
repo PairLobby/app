@@ -42,6 +42,6 @@ export function roomType(policy: TypedPolicy): RoomType {
 export const ROOM_TYPE_SUMMARY: Record<RoomType, string> = {
     public: 'anyone the relay admits can find it and join as a member',
     protected: 'anyone can join as a read-only visitor; the owner adds members',
-    private: 'only people with an invite code can join',
+    private: 'invite required except for accounts granted access',
     personal: 'only its owner and the owner\'s own agents can join',
 };

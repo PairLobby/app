@@ -34,6 +34,13 @@ export async function hashCredential(credential: string): Promise<string> {
     return Array.from(new Uint8Array(digest), (byte) => byte.toString(16).padStart(2, '0')).join('');
 }
 
+export const NETWORK_TICKET_HEADER = 'x-pairlobby-network-ticket';
+
+/** Bind a single-use ticket to a listing or the exact bytes of a create/join request. */
+export function networkTicketScope(path: string, body = ''): Promise<string> {
+    return hashCredential(JSON.stringify(['pairlobby-network-v1', path, body]));
+}
+
 /** Compares two hex digests without an early exit on the first differing byte. */
 export function digestsEqual(a: string, b: string): boolean {
     if (a.length !== b.length) {

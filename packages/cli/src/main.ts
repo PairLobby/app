@@ -49,9 +49,9 @@ import {assertNotSelfPause, heldRecipients} from './receiver-holds.js';
 import {invitationNotice, rememberInvitations, scheduleInvitationCheck} from './invitation-notice.js';
 import {BUILT_IN_ORIGIN, activeEndpoint, endpointRelay, useEndpointOverride} from './endpoints.js';
 import {DEFAULT_SETUP, setupCommand} from './setup.js';
-import {DEFAULT_LOCAL_ROOMS, findLocalRoom, findRelayForInvite, listLocalRooms} from './relay-discovery.js';
+import {DEFAULT_LOCAL_ROOMS, NoLocalRoomError, findLocalRoom, findRelayForInvite, listLocalRooms} from './relay-discovery.js';
 import type {LocalRoomDeps} from './relay-discovery.js';
-import {relayLocalRooms} from './relay-probe.js';
+import {accountRoomLookup, networkIssuer, networkVerifier} from './network-account.js';
 import {routeForRoom} from './mentions.js';
 import type {RoutedChatMessage} from './mentions.js';
 import {tailscaleNames, tailscaleView} from './tailscale.js';
@@ -217,20 +217,23 @@ const HELP = `pairlobby
   pairlobby settings                 interactive menu for this device's preferences and new-room defaults
   pairlobby settings sync on|off     keep preferences in step with your account (--from account|device)
   pairlobby usage [--json]           account allowance used, remaining and reset date
-  pairlobby create --name <name>     start a room and print an invite
+  pairlobby create --name <name>     start a private room on your network by default and print an invite
+  pairlobby create local --name X    use this device's relay even if new rooms default to online
+  pairlobby settings default-room-location local|online
+  pairlobby settings same-account-join on|off   let your signed-in devices join new private rooms without a code
+  pairlobby settings network-sharing lan|tailscale|off   restart the relay after a change
   pairlobby create --name <name> --type <type>  public, protected, private or personal (default: settings default-room-type, private)
   pairlobby create --name <name> --preset <name|none>  start it from a saved preset, or from the built-in defaults
   pairlobby presets                  saved room setups on this device: list, show <name>, delete <name>, default <name|none>
   pairlobby presets save|apply <name> --room <room>  save a room's setup, or apply one (--yes applies; owner/admin)
   pairlobby create --name <name> --open-local
                                     the same, and anyone on your network or tailnet can join by its name
-  pairlobby join <code>              join a local room and enter it
   pairlobby join <code>             finds the relay that issued the code: this device, the local network, your tailnet
-  pairlobby join <room name>        joins a room opened with --open-local, found the same way (join local <name> if it looks like a code)
+  pairlobby join <room name>        joins a room available to your account or network (join local <name> if it looks like a code)
   pairlobby join <code> --server laptop
                                     join a room served by another device; a bare name or address means port 8790
   pairlobby join online <key>       join a hosted room without a URL or room ID
-  pairlobby join online <room>      join one of your account's rooms from any logged-in device
+  pairlobby join online <room>      join a room available to your account or listed for your team
   pairlobby find online [--json]    list the rooms your account owns, is allowed into, or was invited to
   pairlobby invitations [--json]    invitations to hosted rooms that you have not answered
   pairlobby invitations accept <room>   accept one (a person only), then: pairlobby join online <room>
@@ -312,11 +315,11 @@ const HELP = `pairlobby
   pairlobby interrupt <agent>        stop one agent's current task, hold its queue (owner/admin, or members the room allows)
   pairlobby pause <who>              owner/admin, or members the room allows
   pairlobby resume <who>             controller only
-  pairlobby serve                    run a local room server (shared as pairlobby settings network-sharing says)
+  pairlobby serve                    run your relay (fresh installs share on the LAN using plain HTTP)
   pairlobby update                   install the newest release from GitHub now
   pairlobby update --check           only report; scripts and agents need --yes to install
   pairlobby serve --tailscale        also accept your Tailscale devices (encrypted by Tailscale)
-  pairlobby serve --lan              also accept devices on your network (unencrypted HTTP)
+  pairlobby serve --lan              explicitly share the relay, including room creation unless token protected
   pairlobby serve --public-url <url> advertise this address in invites (Tailscale, proxy); joining by name is then off
   pairlobby serve --trusted-proxy-header x-forwarded-for
                                     behind a load balancer: read callers' addresses from that header for rate limits
@@ -535,12 +538,15 @@ async function main(argv: string[]): Promise<number> {
             return deleteRoom(store, values, positionals[1]);
         case 'setup':
             return setupCommand(store, {url: positionals[1], name: str(values, 'name'), relays: (values['relay'] as string[] | undefined) ?? [], yes: flag(values, 'yes'), login: flag(values, 'login'), json: flag(values, 'json'), show: flag(values, 'show'), use: str(values, 'use'), remove: str(values, 'remove'), reset: flag(values, 'reset')}, {...DEFAULT_SETUP, agent: detectRuntime().runtime !== undefined});
-        case 'create':
-            if (positionals[1] === 'online') {
+        case 'create': {
+            const local = positionals[1] === 'local' || flag(values, 'local') || flag(values, 'open-local') || str(values, 'server') || str(values, 'visible-to') || process.env['PAIRLOBBY_SERVER'];
+            const online = positionals[1] === 'online' || (!local && store.settings().defaultRoomLocation === 'online');
+            if (online) {
                 announceEndpoint(store);
                 requireAccountApi(store, 'create online');
             }
-            return createRoom(store, values, positionals[1] === 'online');
+            return createRoom(store, positionals[1] === 'local' ? {...values, local: true} : values, online);
+        }
         case 'join':
             if (positionals[1] === 'online') {
                 announceEndpoint(store);
@@ -790,6 +796,7 @@ function networkRoomSearch(store: LocalStore, onlyServer?: string): RoomBrowserO
 function localRoomDeps(store: LocalStore, onlyServer?: string): LocalRoomDeps {
     const endpoint = activeEndpoint(store);
     const saved = endpointRelay(store);
+    const relayLocalRooms = accountRoomLookup(store);
     // Relays the login may go to: the saved one, and the account's relay once the service names it.
     const ours = new Set(saved ? [saved] : []);
     const lookup: LocalRoomDeps['lookup'] = (url, name, signal) => relayLocalRooms(url, name, signal, ours.has(url) ? hostedAccountToken(store, url) : undefined);
@@ -1046,18 +1053,20 @@ async function setLocalJoin(store: LocalStore, values: Values, reference?: strin
         return 0;
     }
     out(`${room.name} is open to the local network.`);
-    await printLocalJoin(room.serverUrl, room.name);
+    await printLocalJoin(room.serverUrl, room.name, room.roomId);
     return 0;
 }
 
 /** How other devices join an open-local room, and whether this relay can actually be reached by them. */
-async function printLocalJoin(serverUrl: string, name: string): Promise<void> {
+async function printLocalJoin(serverUrl: string, name: string, roomId: string): Promise<void> {
+    const target = await shareTarget(serverUrl);
+    const simple = /^[A-Za-z0-9][A-Za-z0-9_.-]*$/.test(name) && !normalizeInviteCode(name) && !name.startsWith('rm_') && name !== 'local' && name !== 'online';
     out('');
-    out(`  pairlobby join ${/\s/.test(name) ? `"${name}"` : name}`);
+    out(simple ? `  pairlobby join ${name}` : `  pairlobby join local ${roomId} --server ${target.serverUrl}`);
     out('');
     note('anyone on this relay\'s local network or tailnet can join by that name as a member who can send messages.');
     note('Locking the room still refuses them; close it again with: pairlobby open-local <room> --off');
-    if ((await shareTarget(serverUrl)).localOnly) {
+    if (target.localOnly) {
         note('this relay only listens on this device, so other devices cannot reach it yet: pairlobby settings network-sharing tailscale (or lan), then restart the relay');
     }
 }
@@ -1424,7 +1433,7 @@ async function settingsCommand(store: LocalStore, values: Values, key?: string, 
     }
     if (flag(values, 'reset')) {
         store.resetSettings();
-        note('settings reset to defaults');
+        note('settings reset to defaults. Network sharing is now LAN on the next relay start.');
         await noteSettingsPush(store);
         return 0;
     }
@@ -1771,25 +1780,35 @@ async function createRoom(store: LocalStore, values: Values, online = false): Pr
         throw new UsageError('--private and --public apply to online rooms: pairlobby create online --name <name> --private');
     }
     const settings = store.settings();
-    const type = createType({type: str(values, 'type'), openLocal: flag(values, 'open-local'), online, settings});
+    const type = createType({type: str(values, 'type'), openLocal: flag(values, 'open-local'), online, restricted: flag(values, 'private'), settings});
     if (str(values, 'visible-to') !== undefined && online) {
         throw new UsageError('--visible-to applies to rooms on a relay with personal logins; online rooms use --private and --allow');
     }
     const visibleTo = str(values, 'visible-to') !== undefined ? parseVisibility(str(values, 'visible-to')!) : undefined;
     const preset = roomPreset(store, str(values, 'preset'));
     // The device defaults decide when neither flag is given; a public or protected default room type keeps online rooms open.
-    const openByType = settings.defaultRoomType === 'public' || settings.defaultRoomType === 'protected';
+    const openByType = type === 'public' || type === 'protected';
     const privateRoom = online && (flag(values, 'private') || (settings.defaultPrivateOnline && !openByType && !flag(values, 'public')));
     if (str(values, 'allow') && !privateRoom) {
         throw new UsageError('--allow requires a private room (--private)');
     }
-    const serverUrl = online ? (await onlineAccount(store)).server : resolveServer({server: str(values, 'server') ?? store.profile().server, local: flag(values, 'local'), fallback: endpointRelay(store)});
+    if (online && !accountToken(store)) {
+        throw new UsageError('Run pairlobby login to create an online room or use pairlobby create --local --name <name> on this device.');
+    }
+    const local = flag(values, 'local');
+    const serverUrl = online ? (await onlineAccount(store)).server : resolveServer({server: str(values, 'server') ?? (local ? undefined : store.profile().server), local, fallback: endpointRelay(store)});
     const identity = identityFrom(store, values, 'agent');
-    // A self-hosted relay may ask for its create token; it travels where an account token would,
-    // and a login saved for this relay's endpoint is that token.
-    const client = new PairLobbyClient(serverUrl, online ? accountToken(store) : createTokenFor(store, serverUrl));
+    // A desktop relay can receive a one-use proof. The login stays at the configured endpoint.
+    const issue = !online && type === 'private' && settings.sameAccountJoin
+        ? networkIssuer(store, {unavailable: () => note('Account verification unavailable. Other devices will need an invite for this room.')})
+        : undefined;
+    const client = new PairLobbyClient(serverUrl, online ? accountToken(store) : createTokenFor(store, serverUrl), undefined, issue);
     if (flag(values, 'open-local')) {
         await requireRelayFeature(client, 'local-join', 'joining by name (--open-local)');
+    }
+    const requireOwnerInvite = online && !openByType && !settings.sameAccountJoin;
+    if (requireOwnerInvite && !(await client.describe(true))?.features?.includes('owner-invite-required')) {
+        throw new UsageError('This online relay cannot require an invite for your other devices. Update the relay before creating this room.');
     }
     const lifetime = settings.defaultRoomLifetimeMs;
     const expiresAt = str(values, 'expiry') !== undefined ? parseExpirySpec(str(values, 'expiry')!) : lifetime === null ? null : Date.now() + lifetime;
@@ -1800,6 +1819,7 @@ async function createRoom(store: LocalStore, values: Values, online = false): Pr
         online
             ? {
                   private: privateRoom,
+                  ...(requireOwnerInvite ? {sameAccountJoin: false} : {}),
                   allowedAccounts: (str(values, 'allow') ?? '')
                       .split(',')
                       .map((s) => s.trim())
@@ -1850,8 +1870,11 @@ async function createRoom(store: LocalStore, values: Values, online = false): Pr
     }
     const {receiver, warning, manualReceiveWarning} = await enableReceiver(store, values, created.room, identity.sessionId, openLocal);
     const share = await joinCommand(serverUrl, created.invite.code);
+    const accountJoinCommand = created.networkAccountJoin && !share.target.localOnly
+        ? `pairlobby join local ${created.roomId} --server ${share.target.serverUrl}`
+        : online && !requireOwnerInvite && activeEndpoint(store).loginMode === 'browser' ? `pairlobby join online ${created.roomId}` : undefined;
     if (flag(values, 'json')) {
-        json({roomId: created.roomId, name, serverUrl, shareServerUrl: share.target.localOnly ? null : share.target.serverUrl, joinCommand: share.command, participantId: created.participantId, sessionId: identity.sessionId, invite: created.invite, ...(flag(values, 'open-local') ? {localJoin: openLocal} : {}), ...localDetail(values), receiver, ...(warning ? {publicRoomWarning: warning} : {}), ...(manualReceiveWarning ? {manualReceiveWarning} : {})});
+        json({roomId: created.roomId, name, serverUrl, shareServerUrl: share.target.localOnly ? null : share.target.serverUrl, joinCommand: share.command, ...(accountJoinCommand ? {accountJoinCommand} : {}), participantId: created.participantId, sessionId: identity.sessionId, invite: created.invite, ...(flag(values, 'open-local') ? {localJoin: openLocal} : {}), ...localDetail(values), receiver, ...(warning ? {publicRoomWarning: warning} : {}), ...(manualReceiveWarning ? {manualReceiveWarning} : {})});
         return 0;
     }
     const detail = localDetail(values);
@@ -1863,14 +1886,18 @@ async function createRoom(store: LocalStore, values: Values, online = false): Pr
     }
     out('');
     out(`  ${share.command}`);
+    if (accountJoinCommand) {
+        out('Your other signed-in devices can join without using the invite.');
+        out(`  ${accountJoinCommand}`);
+    }
     if (share.target.localOnly) {
         note(localOnlyNote(share.target));
     }
     if (share.target.discoverable) {
         note(discoverableNote(created.invite.code));
     }
-    if (openLocal) {
-        await printLocalJoin(serverUrl, name);
+    if (openLocal && !online) {
+        await printLocalJoin(serverUrl, name, created.roomId);
     }
     note('The controller credential for this room was stored on this device and is not printed.');
     return 0;
@@ -1918,19 +1945,46 @@ async function joinRoom(store: LocalStore, values: Values, code?: string, online
     if (local) {
         return joinLocalRoom(store, values, code);
     }
-    // Online, a dash-grouped key is an invite; anything else names one of the account's own rooms.
-    // A room someone invited this account into lives on their relay, so each room names its own.
-    const accountRoom = online && !isOnlineKey(code) ? await onlineRooms(store).then(({rooms}) => matchOnlineRoom(rooms, code)).then((room) => ({server: room.server, room})) : null;
-    // After `pairlobby setup`, the endpoint's one relay is where a bare code goes, before searching the network.
+    // The account list grants direct entry. A public or protected team room can also be
+    // joined by name even when this account has never had an individual invitation.
+    let accountRoom: OnlineRoom | undefined;
+    if (online && !isOnlineKey(code)) {
+        const {rooms, server} = await onlineRooms(store);
+        const reference = code.toLowerCase();
+        if (!code.startsWith('rm_') && !rooms.some((room) => room.name.toLowerCase() === reference)) {
+            try {
+                return await joinLocalRoom(store, {...values, server}, code);
+            } catch (error) {
+                if (!(error instanceof NoLocalRoomError)) {
+                    throw error;
+                }
+                // No team listing either. Keep the account-specific guidance for unanswered invites.
+            }
+        }
+        accountRoom = matchOnlineRoom(rooms, code);
+    }
     const relayDefault = online || link ? undefined : endpointRelay(store);
-    const serverUrl = accountRoom ? accountRoom.server : online ? await resolveOnlineKey(store, code) : (link?.serverUrl ?? (namesNoRelay(store, values) && !relayDefault && !code.startsWith('rm_') ? await discoverRelay(code) : resolveServer({server: str(values, 'server') ?? store.profile().server, local: flag(values, 'local'), fallback: relayDefault})));
+    const loopback = flag(values, 'local');
+    let serverUrl: string;
+    if (accountRoom) {
+        serverUrl = accountRoom.server;
+    } else if (online) {
+        serverUrl = await resolveOnlineKey(store, code);
+    } else if (link) {
+        serverUrl = link.serverUrl;
+    } else if (namesNoRelay(store, values) && !relayDefault && !code.startsWith('rm_')) {
+        serverUrl = await discoverRelay(code);
+    } else {
+        const server = str(values, 'server') ?? (loopback ? undefined : store.profile().server);
+        serverUrl = resolveServer({server, local: loopback, fallback: relayDefault});
+    }
     const identity = identityFrom(store, values, 'agent');
     const token = accountTokenFor(store, serverUrl);
     const client = new PairLobbyClient(serverUrl, token);
     const useInviteName = str(values, 'as') === undefined && !(identity.kind === 'human' && store.profile().displayName);
     // A room id and an invite code are not confusable, so one command takes either.
     const joined = accountRoom
-        ? await client.joinWithAccount(accountRoom.room.roomId, identity)
+        ? await client.joinWithAccount(accountRoom.roomId, identity)
         : code.startsWith('rm_')
           ? await client.joinAsGuest(code, identity)
           : await client.redeemInvite(code, identity, undefined, useInviteName);
@@ -1939,20 +1993,25 @@ async function joinRoom(store: LocalStore, values: Values, code?: string, online
 
 /**
  * Joins a room by name, or by id with --server: asks the relays this device can see and its
- * saved relay, and joins the single match, as a member of a public room or a visitor of a protected one.
+ * saved relay. A private account match joins as a member, and a protected room admits a visitor.
  */
 async function joinLocalRoom(store: LocalStore, values: Values, reference: string): Promise<number> {
-    const named = namesNoRelay(store, values) ? undefined : resolveServer({server: str(values, 'server') ?? store.profile().server, local: flag(values, 'local')});
+    const local = flag(values, 'local');
+    const named = namesNoRelay(store, values) ? undefined : resolveServer({server: str(values, 'server') ?? (local ? undefined : store.profile().server), local});
     if (reference.startsWith('rm_') && !named) {
         throw new UsageError('joining by room id needs its relay: pairlobby join local <room-id> --server <address>');
     }
-    const match = reference.startsWith('rm_') ? {url: named!, roomId: reference} : await findLocalRoom(reference, localRoomDeps(store), named).then((found) => ({url: found.url, roomId: found.room.roomId}));
+    const match = reference.startsWith('rm_')
+        ? {url: named!, roomId: reference, checkAccount: true}
+        : await findLocalRoom(reference, localRoomDeps(store), named).then((found) => ({url: found.url, roomId: found.room.roomId, checkAccount: found.room.type === 'private'}));
     if (!named && match.url !== DEFAULT_LOCAL_SERVER) {
         note(`found ${reference} at ${match.url}`);
     }
     const identity = identityFrom(store, values, 'agent');
     // The saved endpoint's relay may know people by their login rather than by where they connect from.
-    const joined = await new PairLobbyClient(match.url, hostedAccountToken(store, match.url)).joinOnLocalNetwork(match.roomId, identity);
+    const token = hostedAccountToken(store, match.url);
+    const issue = !token && match.checkAccount ? networkIssuer(store) : undefined;
+    const joined = await new PairLobbyClient(match.url, token, undefined, issue).joinOnLocalNetwork(match.roomId, identity);
     return finishJoin(store, values, joined, match.url, identity);
 }
 
@@ -3255,7 +3314,7 @@ async function updateCommand(store: LocalStore, values: Values): Promise<number>
 }
 
 /** --lan or --tailscale on the command line, else --host alone (sharing as the address allows), else the device setting. */
-function relayNetwork(store: LocalStore, values: Values, hostGiven: boolean): 'off' | 'tailscale' | 'lan' {
+function relayNetwork(store: LocalStore, values: Values, hostGiven: boolean, dataDir: string): 'off' | 'tailscale' | 'lan' {
     if (flag(values, 'lan') && flag(values, 'tailscale')) {
         throw new UsageError('use either --lan or --tailscale, not both');
     }
@@ -3265,7 +3324,7 @@ function relayNetwork(store: LocalStore, values: Values, hostGiven: boolean): 'o
     if (flag(values, 'tailscale')) {
         return 'tailscale';
     }
-    return hostGiven ? 'off' : store.settings().relayNetwork;
+    return hostGiven ? 'off' : store.relayNetwork(dataDir);
 }
 
 async function serve(store: LocalStore, values: Values): Promise<number> {
@@ -3284,7 +3343,11 @@ async function serve(store: LocalStore, values: Values): Promise<number> {
             throw error instanceof RelaySettingsError ? new UsageError(error.message) : error;
         }
     })();
-    const network = relayNetwork(store, values, settings.host !== undefined);
+    const proxy = Boolean(settings.publicUrl || settings.trustedProxyHeader);
+    const network = relayNetwork(store, values, settings.host !== undefined || proxy, dataDir);
+    const desktopLan = network === 'lan' && !flag(values, 'lan') && !settings.host && !proxy;
+    const localCreateOnly = desktopLan && !settings.createToken && !settings.membersFile;
+    const verifyNetworkTicket = network !== 'off' && !proxy && !settings.membersFile ? networkVerifier(store) : undefined;
     const host = settings.host ?? (network === 'off' ? '127.0.0.1' : '0.0.0.0');
     const port = settings.port ?? DEFAULT_RELAY_PORT;
     const {publicUrl, trustedProxyHeader, proxyIsAccessGate, createToken, membersFile, teamTokenLogin, allowedHosts, limits, roomLimits, requestLog, slowRequestMs, metricsToken, receiptMode, discovery} = settings;
@@ -3299,7 +3362,7 @@ async function serve(store: LocalStore, values: Values): Promise<number> {
     }
     let running;
     try {
-        running = await startServer({version: VERSION, host, port, dataFile: join(dataDir, 'rooms.sqlite'), ...(publicUrl ? {publicUrl} : {}), ...(trustedProxyHeader ? {trustedProxyHeader} : {}), ...(proxyIsAccessGate ? {proxyIsAccessGate} : {}), ...(createToken ? {createToken} : {}), ...(membersFile ? {members: {file: membersFile, log: writeLine}} : {}), ...(teamTokenLogin === false ? {teamTokenLogin} : {}), allowedHosts, limits, roomLimits, discovery, ...(requestLog ? {requestLog: {mode: requestLog, write: writeLine, ...(slowRequestMs ? {slowMs: slowRequestMs} : {})}} : {}), ...(metricsToken ? {metricsToken} : {}), ...(receiptMode ? {receiptMode} : {}), ...(backup ? {backup} : {}), peers: network === 'tailscale' ? 'tailscale' : 'any', hostnames: tailscaleNames(tailnet), advertise: network === 'lan'});
+        running = await startServer({version: VERSION, host, port, dataFile: join(dataDir, 'rooms.sqlite'), ...(publicUrl ? {publicUrl} : {}), ...(trustedProxyHeader ? {trustedProxyHeader} : {}), ...(proxyIsAccessGate ? {proxyIsAccessGate} : {}), ...(createToken ? {createToken} : {}), ...(membersFile ? {members: {file: membersFile, log: writeLine}} : {}), ...(teamTokenLogin === false ? {teamTokenLogin} : {}), allowedHosts, limits, roomLimits, discovery, ...(requestLog ? {requestLog: {mode: requestLog, write: writeLine, ...(slowRequestMs ? {slowMs: slowRequestMs} : {})}} : {}), ...(metricsToken ? {metricsToken} : {}), ...(receiptMode ? {receiptMode} : {}), ...(backup ? {backup} : {}), ...(verifyNetworkTicket ? {verifyNetworkTicket} : {}), localCreateOnly, peers: network === 'tailscale' ? 'tailscale' : desktopLan ? 'lan' : 'any', hostnames: tailscaleNames(tailnet), advertise: network === 'lan'});
     } catch (error) {
         // Say what is wrong and what to do, rather than surfacing a raw errno. The
         // occupant is never probed: something else owning the port is not ours to poke.
@@ -3318,7 +3381,7 @@ async function serve(store: LocalStore, values: Values): Promise<number> {
     }
     out(`PairLobby server on ${running.url}`);
     if (network !== 'off') {
-        out(`Shared with: ${network === 'tailscale' ? 'this device and your Tailscale devices' : 'any device that can reach this one on the network'}`);
+        out(`Shared with: ${network === 'tailscale' ? 'this device and your Tailscale devices' : desktopLan ? 'this device and local network peers' : 'any device that can reach this one on the network'}`);
     }
     for (const url of running.shareUrls) {
         out(`Other devices: pairlobby join <code> --server ${url}`);
@@ -3336,6 +3399,8 @@ async function serve(store: LocalStore, values: Values): Promise<number> {
     }
     if (createToken) {
         out('Creating rooms needs the create token (PAIRLOBBY_CREATE_TOKEN); invites join without it.');
+    } else if (localCreateOnly) {
+        out('Create rooms on this device. Other devices can join subject to each room’s access settings.');
     } else if (running.host !== '127.0.0.1' && running.host !== '::1' && running.host !== 'localhost') {
         note('anyone who can reach this relay can create rooms on it. To require a token, start it with PAIRLOBBY_CREATE_TOKEN set, and give the same variable to the people who create rooms.');
     }

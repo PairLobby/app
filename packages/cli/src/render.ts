@@ -108,6 +108,7 @@ function names(participants: ParticipantLabel[]): string {
 }
 
 export interface RoomListEntry {
+    networkReachable?: boolean;
     room: RoomEntry;
     reachable: boolean;
     snapshot?: RoomSnapshot;
@@ -207,9 +208,12 @@ export function invitationTerms(payload: RoomInvitationChange): string {
 
 /** Says plainly what type the room is and whether knowing the room id is enough to get in. */
 function joinPolicyLine(snapshot: RoomSnapshot): string {
-    const byId = snapshot.policy.joinPolicy === 'open_to_guests' ? 'anyone with the room id can join as a read-only visitor' : 'an invite code is required, the room id alone is not enough';
-    const byName = snapshot.policy.localJoin ? '; anyone on the relay\'s local network or tailnet can join by name as a member' : '';
-    return `${roomType(snapshot.policy)}: ${byId}${byName}`;
+    const type = roomType(snapshot.policy);
+    if (snapshot.policy.localJoin) {
+        return `${type}: eligible network or team members can join by name without a code`;
+    }
+    const access = snapshot.policy.joinPolicy === 'open_to_guests' ? 'anyone with the room id can join as a read-only visitor' : 'an invite or authorized account is required';
+    return `${type}: ${access}`;
 }
 
 export function renderSnapshot(snapshot: RoomSnapshot, now = Date.now()): void {

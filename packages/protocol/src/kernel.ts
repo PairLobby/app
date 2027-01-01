@@ -4,7 +4,7 @@
 
 import {PROTOCOL_VERSION} from './events.js';
 
-export const KERNEL_MINOR = 0;
+export const KERNEL_MINOR = 1;
 export const KERNEL_VERSION = `${PROTOCOL_VERSION}.${KERNEL_MINOR}`;
 
 export type KernelVersion = {major: number; minor: number};

@@ -4,7 +4,7 @@ import pyte
 cli = ['node', os.environ.get('PAIRLOBBY_TEST_CLI', os.path.abspath('packages/cli/dist/main.js'))]
 with tempfile.TemporaryDirectory(prefix='pairlobby-settings-ui-') as directory:
     env = {**os.environ, 'PAIRLOBBY_DATA_DIR': directory+'/device', 'PAIRLOBBY_ROOM': '', 'PAIRLOBBY_SESSION': '', 'TERM': 'xterm-256color', 'PAIRLOBBY_GRAPHICS': 'cells'}
-    relay = subprocess.Popen(cli+['serve', '--port', '0', '--data-dir', directory+'/relay'], stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, text=True, env=env)
+    relay = subprocess.Popen(cli+['serve', '--host', '127.0.0.1', '--port', '0', '--data-dir', directory+'/relay'], stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, text=True, env=env)
     terminal = None
     master = None
     try:
@@ -69,11 +69,15 @@ with tempfile.TemporaryDirectory(prefix='pairlobby-settings-ui-') as directory:
         choose('Expiry'); option('In 1 hour')
         wait_for('Saved.')
         assert snapshot()['expiresAt']>int(time.time()*1000)+3_500_000
-        choose('Guest access'); option('Anyone with room ID')
+        choose('Room type'); option('Protected:')
         keys(b'\x1b')
         assert snapshot()['policy']['joinPolicy']=='invite_only'
-        choose('Guest access'); option('Anyone with room ID'); confirm()
+        choose('Room type'); option('Protected:'); confirm()
         assert snapshot()['policy']['joinPolicy']=='open_to_guests'
+        choose('Room type'); option('Public:'); confirm()
+        assert snapshot()['policy']['localJoin'] is True
+        choose('Room type'); option('Private:'); confirm()
+        assert snapshot()['policy']['localJoin'] is False
         choose('Admission lock'); option('Locked —')
         wait_for('Saved.')
         assert snapshot()['locked'] is True
@@ -84,12 +88,12 @@ with tempfile.TemporaryDirectory(prefix='pairlobby-settings-ui-') as directory:
         wait_for('Admins and members')
         choose('Helper')
         wait_for('Member — Helper')
-        choose('Admin access'); option('Admin —'); confirm()
+        choose('Role'); option('Admin —'); confirm()
         assert next(p for p in snapshot()['participants'] if p['participantId']==helper['participantId'])['role']=='controller'
         choose('Mute'); confirm()
         assert next(p for p in snapshot()['participants'] if p['participantId']==helper['participantId'])['muted'] is True
         choose('Unmute'); confirm()
-        choose('Admin access'); option('Member —'); confirm()
+        choose('Role'); option('Member —'); confirm()
         assert next(p for p in snapshot()['participants'] if p['participantId']==helper['participantId'])['role']=='member'
         keys(b'\x1b'); keys(b'\x1b'); keys(b'\x1b')
         wait_for('my saved draft')

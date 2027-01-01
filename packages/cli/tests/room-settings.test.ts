@@ -20,18 +20,31 @@ function editor(page: RoomPanelPage, id: string): PanelEdit {
 test('hosted settings keep guest access read-only and separate privacy toggles from allowlist replacement', async () => {
     const client = new PairLobbyClient('https://example.invalid/relay/workspace');
     const room: RoomSnapshot = {roomId: 'room', name: 'Hosted', lifecycle: 'open', createdAt: 1, expiresAt: null, closedAt: null, controlRevision: 0, latestSeq: 0, earliestSeq: 0, groupTurnsSupported: true, turnMode: 'sequential', policy: DEFAULT_ROOM_POLICY, participants: [{participantId: 'owner', displayName: 'Owner', kind: 'human', role: 'member', capabilities: null, joinedAt: 1, revoked: false, left: false, paused: false, controlRevision: 0, acknowledgedOutcome: null}]};
-    vi.spyOn(client, 'snapshot').mockResolvedValue(room);
+    const snapshot = vi.spyOn(client, 'snapshot').mockResolvedValue(room);
+    const describe = vi.spyOn(client, 'describe').mockResolvedValue({features: []});
     const privacy = vi.spyOn(client, 'accountRestrictions').mockResolvedValue({private: true, accounts: ['owner', 'allowed-member'], preserveAllowlistSupported: true});
     const save = vi.spyOn(client, 'setAccountRestrictions').mockResolvedValue({ok: true});
     const context = {client, roomId: room.roomId, participantId: 'owner', credential: 'member-token', controllerCredential: 'owner-token'};
     const page = await settingsPage(context);
     expect(page.rows.find((row) => row.id === 'privacy')?.action).toBeUndefined();
+    expect(page.rows.find((row) => row.id === 'type')).toBeUndefined();
     await editor(page, 'hosted-privacy').save('open');
     expect(save).toHaveBeenLastCalledWith('room', 'owner-token', false);
     await editor(page, 'allowed-accounts').save('one@example.com, two@example.com');
     expect(save).toHaveBeenLastCalledWith('room', 'owner-token', true, ['one@example.com', 'two@example.com']);
     privacy.mockResolvedValue({private: true, accounts: ['owner']});
     expect((await settingsPage(context)).rows.find((row) => row.id === 'hosted-privacy')?.action).toBeUndefined();
+
+    describe.mockResolvedValue({features: ['room-types']});
+    privacy.mockResolvedValue({private: false, accounts: ['owner']});
+    expect(editor(await settingsPage(context), 'type').initial).toBe('private');
+    snapshot.mockResolvedValue({...room, policy: {...room.policy, type: 'public', localJoin: true}});
+    const open = await settingsPage(context);
+    expect(editor(open, 'type').initial).toBe('public');
+    expect(open.rows.find((row) => row.id === 'local-join')?.value).toBe('Team members');
+    expect(open.rows.find((row) => row.id === 'local-join')?.action).toBeUndefined();
+    snapshot.mockResolvedValue({...room, policy: {...room.policy, type: 'protected', joinPolicy: 'open_to_guests'}});
+    expect((await settingsPage(context)).rows.find((row) => row.id === 'privacy')?.value).toBe('Team members by name');
 });
 
 test('room settings edit the relay, respect permission changes, and status is read-only and structured', async () => {

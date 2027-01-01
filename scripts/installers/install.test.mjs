@@ -17,7 +17,17 @@ const hash=createHash('sha256').update(archive).digest('hex');
 test('installers copied to the website match the sources',{skip:!process.env.PAIRLOBBY_TEST_INSTALLER_DIR},()=>{
  for(const file of ['install.sh','install.ps1','install.mjs'])assert.equal(readFileSync(join(resolve(process.env.PAIRLOBBY_TEST_INSTALLER_DIR),file),'utf8'),readFileSync('scripts/installers/'+file,'utf8'));
 });
-function run(command,args,env){return new Promise((resolve,reject)=>{let output='';const child=spawn(command,args,{env,detached:process.platform!=='win32',stdio:['ignore','pipe','pipe']});child.stdout.on('data',c=>output+=c);child.stderr.on('data',c=>output+=c);child.on('error',reject);child.on('exit',code=>resolve({code,output}));});}
+function run(command, args, env) {
+    return new Promise((resolve, reject) => {
+        const child = spawn(command, args, {env, detached: process.platform !== 'win32', stdio: ['ignore', 'pipe', 'pipe']});
+        let stdout = '';
+        let stderr = '';
+        child.stdout.on('data', (chunk) => { stdout += chunk; });
+        child.stderr.on('data', (chunk) => { stderr += chunk; });
+        child.on('error', reject);
+        child.on('close', (code) => resolve({code, stdout, output: stdout + stderr}));
+    });
+}
 test('installer verifies downloads, preserves customized skills, and installs a working user command',async()=>{
  const root=mkdtempSync(join(tmpdir(),'pairlobby-installer-test-'));let bad=false,wrongVersion=false;
  const invalid=join(root,'invalid');mkdirSync(join(invalid,'package'),{recursive:true});
@@ -43,6 +53,13 @@ test('installer verifies downloads, preserves customized skills, and installs a 
   result=await run(process.execPath,args,{...env,PAIRLOBBY_VERSION:'0.0.1'});assert.notEqual(result.code,0);assert.match(result.output,/Download of PairLobby 0\.0\.1 failed: 404/);
   result=await run(process.execPath,args,{...env,PAIRLOBBY_VERSION:'latest'});assert.notEqual(result.code,0);assert.match(result.output,/PAIRLOBBY_VERSION must look like/);
   const skill=join(root,'skills/pairlobby/SKILL.md');assert.match(readFileSync(skill,'utf8'),/PairLobby/i);
+  result=await run(join(root,'bin/pairlobby'),['settings','--json'],env);
+  assert.equal(result.code,0,result.output);
+  const settings=JSON.parse(result.stdout);
+  assert.equal(settings.relayNetwork,'lan');
+  assert.equal(settings.defaultRoomLocation,'local');
+  assert.equal(settings.defaultRoomType,'private');
+  assert.equal(settings.sameAccountJoin,true);
   result=await run(join(root,'bin/pairlobby'),['--help'],env);assert.equal(result.code,0,result.output);assert.match(result.output,/join online/);
   result=await run(join(root,'bin/pairlobby'),['--version'],env);assert.equal(result.code,0,result.output);assert.ok(result.output.includes(`PairLobby ${version} `));
   const legacySkill=join(root,'app/releases/previous/skills/pairlobby');mkdirSync(legacySkill,{recursive:true});
@@ -53,7 +70,7 @@ test('installer verifies downloads, preserves customized skills, and installs a 
   result=await run(process.execPath,qwenArgs,env);assert.equal(result.code,0,result.output);assert.match(result.output,/Installed qwen skill/);
   const qwenSkill=join(root,'qwen-skills/pairlobby/SKILL.md');assert.match(readFileSync(qwenSkill,'utf8'),/--runtime qwen/);
   writeFileSync(qwenSkill,'Customized Qwen skill');result=await run(process.execPath,qwenArgs,env);assert.equal(result.code,0,result.output);assert.equal(readFileSync(qwenSkill,'utf8'),'Customized Qwen skill');
-  result=await run(join(root,'bin/pairlobby'),['install-skill','qwen','--skills-dir',join(root,'qwen-cli-skills'),'--json'],env);assert.equal(result.code,0,result.output);assert.ok(JSON.parse(result.output).installed[0].endsWith('pairlobby/SKILL.md'));
+  result=await run(join(root,'bin/pairlobby'),['install-skill','qwen','--skills-dir',join(root,'qwen-cli-skills'),'--json'],env);assert.equal(result.code,0,result.output);assert.ok(JSON.parse(result.stdout).installed[0].endsWith('pairlobby/SKILL.md'));
   for(const agent of ['cursor','grok','muse']){
    const skillsDirectory=join(root,`${agent}-skills`);
    result=await run(process.execPath,[installer,'--skills',agent,'--skills-dir',skillsDirectory],env);assert.equal(result.code,0,result.output);assert.match(result.output,new RegExp(`Installed ${agent} skill`));assert.match(readFileSync(join(skillsDirectory,'pairlobby/SKILL.md'),'utf8'),/name: pairlobby/);

@@ -78,10 +78,13 @@ export async function findRelayForInvite(code: string, deps: DiscoveryDeps = DEF
     }
     const answered = results.filter((candidate) => candidate.result !== 'unreachable');
     const searched = [`this device${local === 'unreachable' ? ' (no relay running)' : ''}`, `${lan.length} on the local network`, `${tailnet.length} Tailscale device(s), ${answered.filter((candidate) => tailnet.some((peer) => peer.url === candidate.url)).length} with a relay`];
-    throw new UsageError(`no relay this device can see issued ${code} (searched ${searched.join(', ')}).\nAsk for the full join command, which names the relay with --server, or pass --server <address>. A relay is found automatically only when its owner shares it (pairlobby settings network-sharing) on port ${DEFAULT_RELAY_PORT} or on the local network.`);
+    throw new UsageError(`no relay this device can see issued ${code} (searched ${searched.join(', ')}).\nIf you meant a room name, use pairlobby join local <name>. For an invite, ask for the full join command with --server. A relay is found automatically only when its owner shares it (pairlobby settings network-sharing) on port ${DEFAULT_RELAY_PORT} or on the local network.`);
 }
 
 export type LocalRoomMatch = RelayCandidate & {room: LocalRoom};
+
+/** No room was found. Distinguish this from an ambiguous name or a refused join. */
+export class NoLocalRoomError extends UsageError {}
 
 export type LocalRoomDeps = Omit<DiscoveryDeps, 'probe'> & {
     /** Rooms open to the local network on one relay with this name; null when it cannot say. */
@@ -146,5 +149,5 @@ export async function findLocalRoom(name: string, deps: LocalRoomDeps = DEFAULT_
         throw new UsageError(`more than one room named "${name}" is open to the local network; pick one:\n${matches.map((match) => `  pairlobby join local ${match.room.roomId} --server ${match.url}   (${match.label}, ${match.room.participantCount} in the room, created ${new Date(match.room.createdAt).toLocaleString()})`).join('\n')}`);
     }
     const asked = answers.filter((answer) => answer.rooms !== null).length;
-    throw new UsageError(`no room named "${name}" is open to the local network on the ${asked} relay(s) that answered${only ? '' : ` (of ${unique.length} this device can see)`}.\nIf this was an invite code, check it; otherwise the room's owner can open it with: pairlobby open-local <room>`);
+    throw new NoLocalRoomError(`no room named "${name}" is open to the local network on the ${asked} relay(s) that answered${only ? '' : ` (of ${unique.length} this device can see)`}.\nFor a private room, sign in to the account that created it or ask the owner for an invite code. The owner can also open it to everyone with pairlobby open-local <room>.`);
 }
